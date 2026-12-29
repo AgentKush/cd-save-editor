@@ -72,7 +72,7 @@ def test_only_what_is_about_the_mod_names_the_mod_manager(en):
     assert named == {
         "save.page.bag_point_mod", "save.page.bag_grows_mod",
         "save.page.mod_left", "save.page.mod_must_be_on",
-        "save.page.mod_not_on_mac", "about.from_cdumm"}
+        "about.from_cdumm"}
 
 
 def test_every_language_has_every_text(en):

@@ -77,6 +77,7 @@ def mods(monkeypatch, tmp_path):
         return str(got.answer) if got.answer else ""
     monkeypatch.setattr(P, "pick_new_file", pick)
     monkeypatch.setattr(P, "open_path", got.shown.append)
+    monkeypatch.setattr(P, "is_mac_game", lambda _g: False)
     return got
 
 
@@ -216,7 +217,7 @@ def test_no_mod_for_the_games_mac_version(make, ask, mods, monkeypatch):  # noqa
         return False
     said = ask(do)
     click(p._size)
-    assert "on a Mac yet" in said[0]
+    assert "no way to use it on a Mac yet" in said[0]
 
 
 def test_a_number_that_isnt_taken(make, ask, mods):  # noqa: F811

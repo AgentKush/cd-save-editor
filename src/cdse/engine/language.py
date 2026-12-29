@@ -5,7 +5,8 @@ import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-STEAM_APP_ID = "3321460"
+from cdse.storage.game_finder import STEAM_APP_ID
+
 # Steam language → Crimson Desert group directory.
 STEAM_LANG_TO_GROUP: dict[str, str] = {
     "korean":    "0019",

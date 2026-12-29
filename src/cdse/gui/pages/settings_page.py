@@ -22,13 +22,12 @@ from qfluentwidgets import (
     SettingCardGroup,
     SmoothScrollArea,
     SubtitleLabel,
-    Theme,
     setTheme,
     setThemeColor,
 )
 
 from cdse import i18n, settings
-from cdse.gui import accent, look, setting_rows
+from cdse.gui import accent, look, setting_rows, theme
 from cdse.gui.file_dialogs import pick_directory
 from cdse.gui.page_texts import PageTexts
 from cdse.i18n import tr
@@ -156,7 +155,7 @@ class SettingsPage(SmoothScrollArea):
     def _set_theme(self, at: int) -> None:
         name = settings.THEMES[at]
         settings.put("theme", name)
-        setTheme(Theme[name.upper()])
+        setTheme(theme.of(name))
         self._show_accent()
 
     def _set_language(self, _at: int) -> None:
@@ -200,7 +199,10 @@ class SettingsPage(SmoothScrollArea):
                              str(self._game or ""))
         if not got:
             return
-        game = resolve_game_directory(Path(got))
+        try:
+            game = resolve_game_directory(Path(got))
+        except OSError:
+            game = None
         if game is None:
             self._bar(InfoBar.error, "settings.invalid_dir")
             return

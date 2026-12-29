@@ -165,7 +165,7 @@ class Summary:
 
 
 def default_save_folder() -> Path | None:
-    """Where the game keeps its saves, None on a system it isn't known for.
+    """Where the game keeps its saves, None when that isn't found out.
 
     The macOS place comes from the game's own macOS program (it adds
     ``/Pearl Abyss`` and then ``CD/save`` to the user's Application Support
@@ -176,7 +176,8 @@ def default_save_folder() -> Path | None:
     elif IS_MACOS:
         root = Path.home() / "Library" / "Application Support"
     else:
-        return None
+        from cdse.storage.game_finder import linux_save_folder
+        return linux_save_folder()
     return root / "Pearl Abyss" / "CD" / "save"
 
 

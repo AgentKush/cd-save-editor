@@ -1,0 +1,69 @@
+# Tests and builds the app for every system. Only when someone asks for it
+# (Actions > Build > Run workflow). It publishes nothing: the programs are
+# kept with the run for two weeks.
+name: Build
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          # an old one on purpose: what is built there also runs on SteamOS
+          - { name: linux, os: ubuntu-22.04 }
+          - { name: macos, os: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: What Qt needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libegl1 libgl1 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+      - run: pip install -e ".[dev]"
+      - run: ruff check
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        run: |
+          python -m PyInstaller save-editor.spec --noconfirm
+          "dist/Crimson Desert Save Editor.exe" --check
+      - name: Build for Linux and SteamOS
+        if: runner.os == 'Linux'
+        run: |
+          python -m PyInstaller save-editor.spec --noconfirm
+          xvfb-run -a dist/crimson-desert-save-editor --check
+          cp README.md LICENSE THIRD-PARTY.md dist/
+          tar -czf crimson-desert-save-editor-linux.tar.gz -C dist .
+          rm -r dist/* && mv crimson-desert-save-editor-linux.tar.gz dist/
+      - name: Build for a Mac
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/build-macos.sh
+          "dist/Crimson Desert Save Editor.app/Contents/MacOS/Crimson Desert Save Editor" --check
+          rm -rf dist/*.app "dist/Crimson Desert Save Editor"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: save-editor-${{ matrix.name }}
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error

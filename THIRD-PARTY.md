@@ -12,6 +12,10 @@ in the folder `licenses`.
 | PySide6 and Qt 6 | LGPL 3 | `LGPL-3.0.txt`, `GPL-3.0.txt` |
 | PySide6-Fluent-Widgets by zhiyiYo | GPL 3 (free for non-commercial use) | `GPL-3.0.txt` |
 | PySideSix-Frameless-Window by zhiyiYo | LGPL 3 | `LGPL-3.0.txt` |
+| darkdetect | BSD | `darkdetect.txt` |
+| pywin32, on Windows | BSD | `pywin32.txt` |
+| cffi, with cryptography | MIT | `cffi.txt` |
+| PyInstaller's start program, in the built app | GPL 2 with an exception for the apps it makes | https://pyinstaller.org/en/stable/license.html |
 | cryptography | Apache 2.0 or BSD | `cryptography.txt` |
 | lz4 | BSD | `lz4.txt` |
 | Pillow | MIT-CMU | `Pillow.txt` |
@@ -24,4 +28,5 @@ inside, may only be passed on under the terms of the GPL 3: free, and with the
 source code. The app's own source stays MIT.
 
 Crimson Desert and its pictures belong to Pearl Abyss. None of the game's files
-are in here: the app reads what it shows from the player's own game.
+are in here: the app reads what it shows from the player's own game. Only a
+program built with `CDSE_GAME_DIR` set has the game's icon inside.

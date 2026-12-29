@@ -1,6 +1,7 @@
-# The recipe for PyInstaller, for Windows and for a Mac:
+# The recipe for PyInstaller, for Windows, Linux (and SteamOS) and a Mac:
 #   python -m PyInstaller save-editor.spec --noconfirm
 # On a Mac run scripts/build-macos.sh instead, which also signs the app.
+import os
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ ROOT = Path(SPECPATH)
 MAC = sys.platform == "darwin"
 sys.path.insert(0, str(ROOT / "src"))
 from cdse import APP_NAME, __version__
+from cdse.archive import exe_icon
 
 frame_datas, frame_binaries, frame_imports = collect_all("qframelesswindow")
 datas = [
@@ -19,8 +21,23 @@ datas = [
     ("assets", "assets"),
     ("licenses", "licenses"), ("LICENSE", "."), ("THIRD-PARTY.md", "."),
 ]
+
+# The game's own icon, from the game folder in CDSE_GAME_DIR. It is never in
+# the source: without a game the app has its own drawing as the file's icon,
+# and reads the game's when it starts.
+icon = ROOT / "assets" / "icon" / ("app.icns" if MAC else "app.ico")
+if game := os.environ.get("CDSE_GAME_DIR"):
+    if MAC:
+        icon = Path(game).parent / "CrimsonDesert_AppIcon.icns"
+    else:
+        icon = Path(workpath) / "game.ico"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes(
+            exe_icon.read(Path(game) / "bin64" / "CrimsonDesert.exe"))
+        datas.append((str(icon), "assets/icon"))
+
 binaries = list(frame_binaries)
-if not MAC:
+if sys.platform == "win32":
     # Qt asks for icuuc.dll, which is a part of Windows but not of Wine
     binaries += [(f"vendor/icu/{n}.dll", "PySide6")
                  for n in ("icu", "icuuc", "icuin")]
@@ -67,7 +84,7 @@ if MAC:
               console=False, upx=False, target_arch="arm64")
     files = COLLECT(exe, a.binaries, a.datas, name=APP_NAME, upx=False)
     app = BUNDLE(
-        files, name=f"{APP_NAME}.app", icon="assets/icon/app.icns",
+        files, name=f"{APP_NAME}.app", icon=str(icon),
         bundle_identifier="io.github.agentkush.cd-save-editor",
         version=__version__,
         info_plist={
@@ -76,5 +93,7 @@ if MAC:
             "NSHighResolutionCapable": True,
             "LSApplicationCategoryType": "public.app-category.utilities"})
 else:
-    exe = EXE(pyz, a.scripts, a.binaries, a.datas, name=APP_NAME,
-              console=False, upx=False, icon="assets/icon/app.ico")
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas,
+              name=APP_NAME if sys.platform == "win32"
+              else "crimson-desert-save-editor",
+              console=False, upx=False, icon=str(icon))

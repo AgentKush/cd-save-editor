@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,7 +19,12 @@ from PySide6.QtWidgets import QLabel
 from cdse import APP_NAME, i18n, settings
 from cdse.gui.pages import about_page, settings_page
 from cdse.gui.window import Window
-from cdse.platform import app_data_dir
+from cdse.platform import IS_MACOS, app_data_dir
+
+if IS_MACOS and os.environ["QT_QPA_PLATFORM"] == "offscreen":
+    # the library asks macOS for the real window, and there is none
+    pytest.skip("needs a real window on a Mac; the build tries the app",
+                allow_module_level=True)
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -44,6 +50,63 @@ def test_it_opens_on_the_save_editor(window):
     names = [window.navigationInterface.widget(p.objectName()).text()
              for p in window.pages]
     assert names == ["Save Editor", "Settings", "About"]
+
+
+def test_a_size_from_windows_before_the_title_is_there(window, monkeypatch):
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QResizeEvent
+    monkeypatch.delattr(window.titleBar, "titleLabel")
+    window.resizeEvent(QResizeEvent(QSize(1200, 800), QSize(800, 600)))
+
+
+def test_nothing_else_is_seen_while_it_is_made(qapp):
+    """What is shown before it has a parent is a small window for a moment."""
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+    seen = []
+
+    class Watch(QObject):
+        def eventFilter(self, o, e):
+            if e.type() == QEvent.Type.Show and isinstance(o, QWidget) \
+                    and o.isWindow():
+                seen.append(type(o).__name__)
+            return False
+    watch = Watch()
+    qapp.installEventFilter(watch)
+    try:
+        w = Window(None)
+    finally:
+        qapp.removeEventFilter(watch)
+    w.close()
+    w.deleteLater()
+    assert not seen
+
+
+@pytest.mark.parametrize(("room", "want"), [
+    ((1280, 672), (1240, 672)), ((960, 500), (960, 500)),
+    ((1920, 1040), (1240, 820))])
+def test_it_fits_the_screen(window, monkeypatch, room, want):
+    from PySide6.QtCore import QRect
+    monkeypatch.setattr(window, "screen", lambda: SimpleNamespace(
+        availableGeometry=lambda: QRect(0, 0, *room)))
+    window._fit_screen()
+    assert (window.width(), window.height()) == want
+    # the display of the tests has a frame of 2 around a window
+    assert QRect(0, 0, *room).adjusted(-3, -3, 3, 3).contains(
+        window.geometry())
+
+
+def test_a_game_folder_that_cant_be_read_doesnt_stop_it(monkeypatch):
+    from cdse import main
+    from cdse.storage import game_finder
+
+    def locked(_p):
+        raise PermissionError
+    settings.put("game", "X:/game")
+    monkeypatch.setattr(game_finder, "resolve_game_directory", locked)
+    monkeypatch.setattr(game_finder, "find_game_directories",
+                        lambda: [Path("Y:/game")])
+    assert main._game() is None
 
 
 def test_changes_that_would_be_lost_hold_the_window(window):
@@ -128,7 +191,7 @@ def test_the_backups_can_be_opened(window, monkeypatch):
 
 
 def test_the_folder_is_not_that_of_the_mod_manager():
-    assert "cdumm" not in str(app_data_dir()).lower()
+    assert app_data_dir().name == APP_NAME
 
 
 def test_a_broken_settings_file_doesnt_stop_it():
@@ -157,6 +220,8 @@ def test_the_whole_app_starts_and_ends(tmp_path):
         "             if type(w).__name__ == 'Window')\n"
         "    from cdse.gui import look\n"
         "    assert look.on() and w.isVisible()\n"
+        "    from cdse.gui.pages import skill_tree_view as s\n"
+        "    assert s.GOLD == look.dark()['gold'], s.GOLD\n"
         "    for page in w.pages:\n"
         "        w.switchTo(page)\n"
         "        w.grab()\n"
@@ -172,7 +237,35 @@ def test_the_whole_app_starts_and_ends(tmp_path):
         [sys.executable, "-B", str(script)], capture_output=True, text=True,
         timeout=120, cwd=tmp_path, check=False, env={
             **os.environ, "PYTHONPATH": os.pathsep.join(sys.path),
-            "QT_QPA_PLATFORM": "offscreen", "LOCALAPPDATA": str(tmp_path)})
+            "QT_QPA_PLATFORM": "offscreen", "LOCALAPPDATA": str(tmp_path),
+            "XDG_DATA_HOME": str(tmp_path)})
     assert run.returncode == 0 and "fine" in run.stdout, run.stderr[-2000:]
     assert "Traceback" not in run.stderr
     assert (tmp_path / APP_NAME / "settings.json").is_file()
+
+
+def test_the_bar_of_a_wayland_desktop_has_room(window, monkeypatch):
+    """The button that saves is at the bottom."""
+    from PySide6.QtCore import QRect
+
+    from cdse.gui import window as W
+    monkeypatch.setattr(window, "screen", lambda: SimpleNamespace(
+        availableGeometry=lambda: QRect(0, 0, 1024, 640),
+        devicePixelRatio=lambda: 1.25))       # a Steam Deck at 125 %
+    monkeypatch.setattr(W.QGuiApplication, "platformName",
+                        lambda: "wayland-egl")
+    window._fit_screen()
+    assert window.minimumHeight() == window.height() == 640 - 48
+
+
+@pytest.mark.parametrize(("scheme", "want"), [
+    ("Dark", "DARK"), ("Unknown", "DARK"), ("Light", "LIGHT")])
+def test_the_systems_theme_on_linux(qapp, monkeypatch, scheme, want):
+    from cdse.gui import theme
+    hints = SimpleNamespace(
+        colorScheme=lambda: getattr(Qt.ColorScheme, scheme))
+    monkeypatch.setattr(theme, "IS_LINUX", True)
+    monkeypatch.setattr(theme, "QApplication",
+                        SimpleNamespace(styleHints=lambda: hints))
+    assert theme.of("auto").name == want
+    assert theme.of("light").name == "LIGHT"

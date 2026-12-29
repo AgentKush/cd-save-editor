@@ -94,7 +94,7 @@ from cdse.gui.pages.widgets import (
 from cdse.gui.pages.world_map_view import WorldMapView
 from cdse.gui.pages.worn_view import WornView
 from cdse.i18n import tr, trn
-from cdse.platform import is_mac_game, open_path
+from cdse.platform import IS_LINUX, is_mac_game, open_path
 
 logger = logging.getLogger(__name__)
 
@@ -352,7 +352,8 @@ class SaveEditorPage(QWidget):
             b.clicked.connect(lambda _c=False, k=kind: self.show_kind(k))
             self._kind_group.addButton(b)
             self._kind_buttons[kind] = b
-            b.setHidden(kind == WORN and self._wide)
+            if kind == WORN and self._wide:
+                b.hide()        # shown here, it would be a window of its own
             # this one is about all the others, so it stands above them
             (top if kind == EVERYTHING else kinds).addWidget(b)
         kinds.addStretch(1)
@@ -838,7 +839,7 @@ class SaveEditorPage(QWidget):
                 tr("save.page.no_saves_in_folder")
                 if self._folder is not None else
                 tr("save.page.no_saves_unknown_place")
-                if S.default_save_folder() is None else
+                if S.default_save_folder() is None and not IS_LINUX else
                 tr("save.page.no_saves_in_game_folder"))
             return
         for card in list(self._slots.cards):

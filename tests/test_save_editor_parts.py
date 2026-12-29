@@ -441,11 +441,22 @@ def test_a_wide_journal_can_be_made_narrow(page, tab):
     show(p, "journal")
     j = p._journal
     j.show_tab(tab)
-    p.resize(1600, 800)
+    p.resize(2600, 800)            # the font of the tests is wide
     wait(lambda: j.loading is None and j._top.indexOf(j._tools) >= 0)
     p.resize(1000, 700)
     wait(lambda: j._second.indexOf(j._tools) >= 0)
     assert p.width() == 1000
+
+
+@pytest.mark.parametrize("wide", [1000, 1180, 1240, 1400, 1700])
+def test_the_journals_switch_is_read_whole(page, wide):
+    """It says that it shows spoilers, at the end."""
+    p = page(alerts=ALERTS)
+    show(p, "journal")
+    j = p._journal
+    p.resize(wide, 800)
+    wait(lambda: j.loading is None and p.width() == wide)
+    assert j._switch.width() >= j._switch.sizeHint().width()
 
 
 @pytest.mark.parametrize("n", [1, 12])

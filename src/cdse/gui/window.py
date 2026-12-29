@@ -10,20 +10,21 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QPropertyAnimation,
+    QSize,
     Qt,
 )
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import (
     FluentWindow,
     NavigationItemPosition,
     NavigationWidget,
-    Theme,
     qconfig,
     setTheme,
 )
 
 from cdse import APP_NAME, i18n, settings
-from cdse.gui import look
+from cdse.gui import look, theme
 from cdse.gui.look.art import LookIcon
 from cdse.gui.pages.about_page import AboutPage
 from cdse.gui.pages.save_editor_page import SaveEditorPage
@@ -68,8 +69,7 @@ class Window(FluentWindow):
         # Windows would tint it with the wallpaper, and dim it without focus
         self.setMicaEffectEnabled(False)
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(1000, 700)
-        self.resize(1240, 820)
+        self._fit_screen()
         self.restoreGeometry(QByteArray.fromBase64(
             settings.get("window").encode("ascii", "ignore")))
         self.titleBar.iconLabel.hide()
@@ -104,6 +104,20 @@ class Window(FluentWindow):
         qconfig.themeChanged.connect(self._new_theme)
         QApplication.styleHints().colorSchemeChanged.connect(
             self._system_theme)
+
+    def _fit_screen(self) -> None:
+        """A good size, or less where the screen has no room for it: the
+        button that saves is at the bottom."""
+        room = self.screen().availableGeometry()
+        if QGuiApplication.platformName().startswith("wayland"):
+            # Qt doesn't know there how high the desktop's bar is
+            bar = round(60 / self.screen().devicePixelRatio())
+            room.setHeight(room.height() - bar)
+        least = QSize(1000, 700).boundedTo(room.size())
+        first = QSize(1240, 820).boundedTo(room.size())
+        self.setMinimumSize(least)
+        self.resize(first)
+        self.move(room.center() - self.rect().center())
 
     def _fit_navigation(self) -> None:
         """Make the open sidebar as wide as its longest label needs."""
@@ -141,7 +155,7 @@ class Window(FluentWindow):
 
     def _system_theme(self) -> None:
         if settings.get("theme") == "auto":
-            setTheme(Theme.AUTO)
+            setTheme(theme.of("auto"))
 
     def _new_theme(self) -> None:
         for w in (self, self.titleBar):
@@ -151,7 +165,10 @@ class Window(FluentWindow):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
-        title = self.titleBar.titleLabel
+        # Windows sends one while the window is still being made
+        title = getattr(self.titleBar, "titleLabel", None)
+        if title is None:
+            return
         title.adjustSize()
         title.move((self.width() - title.width()) // 2,
                    (self.titleBar.height() - title.height()) // 2)

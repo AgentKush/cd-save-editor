@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 FONT = "assets/fonts/Oxanium-VariableFont_wght.ttf"
 
 
+#: set when something wasn't caught
+_FELL = threading.Event()
+
+
 def _start_log() -> None:
     kinds: list[logging.Handler] = []
     try:
@@ -32,6 +36,7 @@ def _start_log() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     def fell(kind, e, tb) -> None:
+        _FELL.set()
         logger.critical("not caught", exc_info=(kind, e, tb))
     sys.excepthook = fell
     threading.excepthook = lambda a: fell(
@@ -63,8 +68,14 @@ def _game() -> Path | None:
         find_game_directories,
         resolve_game_directory,
     )
+    def there(folder: Path) -> Path | None:
+        try:
+            return resolve_game_directory(folder)
+        except OSError as e:                 # a locked drive, say
+            logger.warning("a game folder wasn't read: %s", type(e).__name__)
+            return None
     if saved := settings.get("game"):
-        if game := resolve_game_directory(Path(saved)):
+        if game := there(Path(saved)):
             return game
         logger.info("the game isn't in the chosen folder any more")
     try:
@@ -73,14 +84,15 @@ def _game() -> Path | None:
         logger.exception("the game wasn't searched for")
         return None
     logger.info("game folders found: %d", len(found))
-    return next((g for f in found if (g := resolve_game_directory(f))), None)
+    return next((g for f in found if (g := there(f))), None)
 
 
 def main() -> int:
     _start_log()
     zoom = settings.get("zoom", "1.0", settings.SCALES)
-    if zoom != "1.0":
-        os.environ.setdefault("QT_SCALE_FACTOR", zoom)  # Qt reads it once
+    zoomed = zoom != "1.0" and "QT_SCALE_FACTOR" not in os.environ
+    if zoomed:
+        os.environ["QT_SCALE_FACTOR"] = zoom    # Qt reads it once
     if IS_WINDOWS:                           # its own place in the taskbar
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
@@ -90,6 +102,8 @@ def main() -> int:
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication(sys.argv)
+    if zoomed:                               # not for what the app starts
+        os.environ.pop("QT_SCALE_FACTOR", None)
     app.setStyle("fusion")
     app.setApplicationName(APP_NAME)
     from cdse.gui import app_icon
@@ -106,26 +120,35 @@ def main() -> int:
         QMessageBox.information(None, APP_NAME, tr_open())
         return 1
 
-    from qfluentwidgets import Theme, setFontFamilies, setTheme, setThemeColor
+    from qfluentwidgets import setFontFamilies, setTheme, setThemeColor
 
-    from cdse.gui import accent, fluent_speed, look
+    from cdse.gui import accent, fluent_speed, look, theme
     root = Path(getattr(sys, "_MEIPASS", None)
                 or Path(__file__).resolve().parents[2])
     if QFontDatabase.addApplicationFont(str(root / FONT)) >= 0:
         setFontFamilies(["Oxanium", "Segoe UI"])
     fluent_speed.start()
-    setTheme(Theme[settings.get("theme", "dark", settings.THEMES).upper()])
+    setTheme(theme.of(settings.get("theme", "dark", settings.THEMES)))
     setThemeColor(settings.get("accent", accent.DEFAULT_ACCENT))
     look.start()
     game = _game()
     look.use_game(game)
 
+    from cdse.gui.look import views
     from cdse.gui.window import Window
+    views.fit()                              # its pages are loaded only now
     window = Window(game)
     window.show()
-    done = app.exec()
+    app_icon.use_game(app, game)
+    if "--check" in sys.argv:                # a build tries itself with this
+        from PySide6.QtCore import QTimer
+        for i, page in enumerate([*window.pages, window.save_editor]):
+            QTimer.singleShot(1000 * (i + 1),
+                              lambda page=page: window.switchTo(page))
+        QTimer.singleShot(6000, window.close)
+    done = app.exec() or ("--check" in sys.argv and _FELL.is_set())
     lock.unlock()
-    return done
+    return int(done)
 
 
 def tr_open() -> str:

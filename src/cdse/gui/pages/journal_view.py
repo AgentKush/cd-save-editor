@@ -536,7 +536,7 @@ class JournalView(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        row = self._top if self.width() >= _WIDE else self._second
+        row = self._top if self._one_row() else self._second
         if row.indexOf(self._tools) < 0:
             other = self._second if row is self._top else self._top
             other.removeWidget(self._tools)
@@ -549,6 +549,18 @@ class JournalView(QWidget):
         self._panel.parentWidget().layout().activate()
         self._panel.layout().activate()
         self._fit()
+
+    def _one_row(self) -> bool:
+        """Whether the switch and the search fit next to the tabs, with all
+        that is written on them."""
+        m = self._top.contentsMargins()
+        tabs = sum(b.fontMetrics().horizontalAdvance(b.text()) + 38
+                   for b in self._tabs.values())
+        need = (tabs + self._top.spacing() * len(self._tabs)
+                + self._tools.layout().spacing() * 2
+                + self._switch.sizeHint().width()
+                + self._search.minimumWidth() + m.left() + m.right())
+        return self.width() >= max(_WIDE, need)
 
     def _fit_tabs(self) -> None:
         """Less room around the tabs' names where all of them don't fit."""

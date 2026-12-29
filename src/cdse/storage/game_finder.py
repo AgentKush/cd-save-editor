@@ -7,6 +7,8 @@ from cdse.platform import IS_LINUX, IS_MACOS, IS_WINDOWS
 
 logger = logging.getLogger(__name__)
 
+STEAM_APP_ID = "3321460"
+
 STEAM_DEFAULT_PATHS = [
     Path("C:/Program Files (x86)/Steam"),
     Path("C:/Program Files/Steam"),
@@ -539,6 +541,41 @@ def _find_linux_steam_libraries() -> list[Path]:
     ``bin64/CrimsonDesert.exe`` is present, exactly as on Windows.
     """
     candidates: list[Path] = []
+    for lib in _linux_libraries():
+        game_dir = lib / "steamapps" / "common" / "Crimson Desert"
+        try:
+            if (game_dir / GAME_EXE).exists():
+                candidates.append(game_dir)
+                logger.info(
+                    "Found Crimson Desert (Steam Linux) at %s", game_dir)
+        except OSError:
+            continue
+    return candidates
+
+
+def linux_save_folder() -> Path | None:
+    """Where the game keeps its saves when Proton runs it: in the Windows
+    folders that Steam makes for each game, in the library the game is in.
+    A game that was moved leaves its old ones behind, so the last used one
+    counts. None when there is none."""
+    found = []
+    for lib in _linux_libraries():
+        folder = (lib / "steamapps" / "compatdata" / STEAM_APP_ID / "pfx"
+                  / "drive_c" / "users" / "steamuser" / "AppData" / "Local"
+                  / "Pearl Abyss" / "CD" / "save")
+        try:
+            # a slot's file is replaced in its own folder
+            found.append((max((p.stat().st_mtime for p in (
+                folder, *folder.glob("*"), *folder.glob("*/slot*"))),
+                default=0.0), folder)) if folder.is_dir() else None
+        except OSError as e:
+            logger.warning("a save folder wasn't read: %s", type(e).__name__)
+    return max(found)[1] if found else None
+
+
+def _linux_libraries() -> list[Path]:
+    """Every folder Steam on Linux keeps games in, also on an SD card."""
+    out: list[Path] = []
     seen_roots: set[str] = set()
     for root in STEAM_DEFAULT_PATHS_LINUX:
         try:
@@ -559,16 +596,8 @@ def _find_linux_steam_libraries() -> list[Path]:
         vdf = root / LIBRARY_FOLDERS_VDF
         if vdf.exists():
             library_dirs.extend(_parse_library_folders(vdf))
-        for lib in library_dirs:
-            game_dir = lib / "steamapps" / "common" / "Crimson Desert"
-            try:
-                if (game_dir / GAME_EXE).exists():
-                    candidates.append(game_dir)
-                    logger.info(
-                        "Found Crimson Desert (Steam Linux) at %s", game_dir)
-            except OSError:
-                continue
-    return candidates
+        out += [lib for lib in library_dirs if lib not in out]
+    return out
 
 
 def _find_linux_game_directories() -> list[Path]:

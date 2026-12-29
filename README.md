@@ -8,8 +8,9 @@ It is free, made by players, and not connected with Pearl Abyss.
 
 ## What it needs
 
-- Crimson Desert 2.07.03, for Windows or for a Mac with an Apple chip. The app
-  reads names and pictures from your own game and never changes the game.
+- Crimson Desert 2.07.03, on Windows, on Linux or SteamOS (the Steam Deck) with
+  Proton, or on a Mac with an Apple chip. The app reads names and pictures
+  from your own game and never changes the game.
 - To build it yourself: Python 3.12 or later.
 
 ## How to use it
@@ -23,6 +24,14 @@ It is free, made by players, and not connected with Pearl Abyss.
 
 If Steam keeps your saves in its cloud and asks which ones to use, choose the
 ones on this computer.
+
+### On Linux and SteamOS
+
+Unpack the archive and start `crimson-desert-save-editor`. On a Steam Deck,
+switch to desktop mode first. The app finds the game and its saves in Steam's
+own folders, also those of the Flatpak and on an SD card. The saves are in
+`steamapps/compatdata/3321460/pfx/drive_c/users/steamuser/AppData/Local/Pearl Abyss/CD/save`,
+in case you have to choose the folder yourself.
 
 ## Your saves are safe
 
@@ -51,6 +60,7 @@ folder: `%LOCALAPPDATA%\cdumm\save_backups`.
 | | |
 |---|---|
 | Windows | `%LOCALAPPDATA%\Crimson Desert Save Editor` |
+| Linux, SteamOS | `~/.local/share/Crimson Desert Save Editor` |
 | Mac | `~/Library/Application Support/Crimson Desert Save Editor` |
 
 The settings, the backups and a log are in there.
@@ -59,19 +69,24 @@ The settings, the backups and a log are in there.
 
 ```
 python -m venv .venv
-.venv\Scripts\activate            (on a Mac: source .venv/bin/activate)
+.venv\Scripts\activate            (Mac, Linux: source .venv/bin/activate)
 pip install -e ".[dev]"
 python -m cdse
 ```
 
-Build the Windows program into `dist`:
+Build the program for Windows or Linux into `dist`, on that system:
 
 ```
 python -m PyInstaller save-editor.spec --noconfirm
 ```
 
-Build the Mac app, on a Mac: `./scripts/build-macos.sh`. This hasn't been tried
-yet.
+With `CDSE_GAME_DIR` set to the game's folder, the program's file gets the
+game's icon. Otherwise only its window has it.
+
+Build the Mac app, on a Mac: `./scripts/build-macos.sh`.
+
+`.github/workflows/build.yml` builds all three on GitHub. Only the Windows
+program has been built and tried so far.
 
 Tests: `python -m pytest`, and `ruff check`. Those that need the game or saves
 are left out unless these are set:
