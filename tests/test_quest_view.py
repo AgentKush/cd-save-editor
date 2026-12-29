@@ -11,8 +11,8 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("qfluentwidgets")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
@@ -351,35 +351,70 @@ def test_all_quests_have_a_picture(make):  # noqa: F811
 
 
 def test_zooming_moves_no_text(make):  # noqa: F811
-    """A text is laid out once, and looks the same at every zoom."""
+    """A text is laid out once, and is at the same place at every zoom."""
     _p, q = opened(make)
     t = q.tree
-    node = replace(t.nodes[Q.CAMP], title="Where the Starlight Converges on",
-                   line="Not started", picture="")
+    node = V.Node(1, "Where the Starlight Converges on the Mountain",
+                  "Not started")
+    fine = 4
 
-    def card(ratio: float):
+    def sums(ratio: float) -> list[list[int]]:
+        """How bright each column and row is, of the title's two lines and
+        of the small one, in quarters of a pixel."""
         im = V._sheet(V._W, V._H, ratio)
         p = QPainter(im)
         p.setFont(t.font())
         t._card(p, node, V._WHOLE)
         p.end()
         im.setDevicePixelRatio(1)
-        return im.scaled(V._W, V._H, Qt.AspectRatioMode.IgnoreAspectRatio,
-                         Qt.TransformationMode.SmoothTransformation)
+        # a sheet has whole pixels: only the card
+        out = QImage(V._W * fine, V._H * fine, QImage.Format.Format_Grayscale8)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QRectF(out.rect()), im,
+                    QRectF(0, 0, V._W * ratio, V._H * ratio))
+        p.end()
+        wide, data = out.bytesPerLine(), bytes(out.constBits())
+        found = []
+        for top, end in ((8, 30), (30, 53), (57, 78)):
+            rows = [data[y * wide + 8 * fine:y * wide + (V._W - 8) * fine]
+                    for y in range(top * fine, end * fine)]
+            found += [list(map(sum, rows)), list(map(sum, zip(*rows)))]
+        return found
 
-    def ink(im) -> tuple[float, float, float]:
-        """How much text there is, and its middle."""
-        at = [(im.pixelColor(x, y).lightness() - 40, x, y)
-              for x in range(30, V._W - 6) for y in range(6, V._H - 6)]
-        at = [a for a in at if a[0] > 25]
-        much = sum(a[0] for a in at)
-        return (much, sum(a[0] * a[1] for a in at) / much,
-                sum(a[0] * a[2] for a in at) / much)
-    much, x, y = ink(card(2))
+    def moved(a: list[int], b: list[int]) -> float:
+        """By how much ``b`` has to go to lie on ``a`` best."""
+        most = 5 * fine
+
+        def off(by: int) -> int:
+            return sum((a[i] - b[i + by]) ** 2
+                       for i in range(most, len(a) - most))
+        return min(range(-most, most + 1), key=off) / fine
+    big = sums(2)
+    laid = V._laid.cache_info().misses
     for ratio in (.8, .93, 1.07, 1.31, 1.6):
-        m, a, b = ink(card(ratio))
-        assert abs(a - x) < 1 and abs(b - y) < 1, ratio
-        assert .8 < m / much < 1.2
+        by = [moved(a, b) for a, b in zip(big, sums(ratio))]
+        # not a whole pixel: the rest is how the letters' edges are painted
+        assert max(map(abs, by)) < 1, (ratio, by)
+    assert V._laid.cache_info().misses == laid
+
+
+def test_a_title_stays_when_its_picture_comes(make, monkeypatch):  # noqa: F811
+    _p, q = opened(make)
+    t = q.tree
+    node = V.Node(1, "The Sleeping Heart", "Not started", picture="heart")
+    at = []
+    monkeypatch.setattr(V, "_write", lambda p, box, *_how: at.append(
+        QRectF(box)) or True)
+    im = QImage(60, 40, QImage.Format.Format_RGB32)
+    im.fill(Qt.GlobalColor.darkGreen)
+    for picture in (None, im):
+        monkeypatch.setattr(t.art, "get", lambda _n, it=picture: it)
+        sheet = V._sheet(V._W, V._H, 1)
+        p = QPainter(sheet)
+        t._card(p, node, V._WHOLE)
+        p.end()
+    assert len(at) == 4 and at[:2] == at[2:]
 
 
 def test_the_cards_come_back_after_the_whole_tree(make):  # noqa: F811
