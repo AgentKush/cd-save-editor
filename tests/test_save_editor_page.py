@@ -1021,8 +1021,7 @@ def test_the_list_says_what_opening_a_save_is_for(opened, place):
     said = [w.text() for w in p.findChildren(QLabel) if w.isVisible()]
     assert said[said.index("Pick a save") + 1] == (
         "Open a save to change its money, camp resources, bag, Private "
-        "Storage, skills, map, people's Trust and Journal, and to see its "
-        "worn gear.")
+        "Storage, worn gear, skills, map, people's Trust and Journal.")
 
 
 def test_the_grid_shows_the_free_slots_the_save_has(opened, place):

@@ -279,16 +279,17 @@ def test_the_money_is_in_the_bag_too(make):
 @pytest.mark.parametrize("of, title, about", [
     ("special", "Buckler", "Special Goods"), ("key_items", "Note",
                                               "Key Item")])
-def test_special_goods_and_key_items_can_only_be_looked_at(make, of, title,
-                                                           about):
+def test_special_goods_and_key_items_can_only_be_removed(make, of, title,
+                                                         about):
     p = make()
     it = thing(p, title, of)
     p._go_to(it.id)
     m = p._editor.model
     assert m.title == title and m.internal == about and not any(
         c.settings for c in m.cards)
-    assert any("Save Editor only shows this item" in w for w in words(p._editor))
-    assert p._move.isHidden()
+    assert any("can't be changed here" in w for w in words(p._editor))
+    assert p._move.isHidden() and p._wear.isHidden()
+    assert not p._remove.isHidden()
     p.move_item()
     assert not p._doc.changes() and p._doc.item(it.id) is not None
     slot = p._list.currentIndex()

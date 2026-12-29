@@ -1170,3 +1170,23 @@ def test_with_every_other_part_of_a_real_save(slot, cat, seed):  # noqa: F811
         left = [c for c in left if c in there]
     assert not doc._edits and not doc._added
     assert written(doc).to_bytes() == was
+
+
+@pytest.mark.parametrize("quest, item, of", [
+    (Q.CAMP, Y.BREAD, "bag"), (Q.FAVOR, Y.SPOON, "key_items")])
+@pytest.mark.parametrize("read", [False, True])
+def test_what_a_waiting_quest_takes_is_not_removed(
+        make, quest, item, of, read):  # noqa: F811
+    doc = make()
+    doc.journal.set(finish(quest), True)
+    doc, _backup = S.save(doc)
+    if read:
+        doc.open_journal()
+        assert not doc.journal.problem()
+    card = next(it.id for it in getattr(doc, of) if it.key == item)
+    doc.remove(card)
+    with pytest.raises(S.SaveProblem, match="when you load the save"):
+        S.save(doc)
+    doc.undo(f"{card}|{S.REMOVED}")
+    doc.remove(next(it.id for it in doc.bag if it.key != item))
+    S.save(doc)

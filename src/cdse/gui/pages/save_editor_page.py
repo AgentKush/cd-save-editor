@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
@@ -51,6 +52,7 @@ from cdse.engine import game_data as D
 from cdse.engine import save_bag as B
 from cdse.engine import save_camp as C
 from cdse.engine import save_editor as S
+from cdse.engine import save_gear as G
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_look as K
@@ -60,6 +62,7 @@ from cdse.engine import save_place as L
 from cdse.engine import save_storage as R
 from cdse.engine import save_supplies as U
 from cdse.engine import skill_tree as T
+from cdse.engine.save_items import in_a_row
 from cdse.gui import accent, look
 from cdse.gui.file_dialogs import pick_directory, pick_new_file
 from cdse.gui.look import parts
@@ -119,10 +122,10 @@ _WAITED = {MAP: "save.page.waiting_map",
 #: the parts with a view of their own
 _VIEWS = (SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING)
 #: the money's row; the bag's items have their place in the save, from 0,
-#: those of the storage theirs from this one, as do the special goods and the
-#: key items, and added ones count down from -2
+#: those of the storage theirs from this one, as do the special goods, the
+#: key items and what is worn, and added ones count down from -2
 MONEY_ROW, STORE_ROW = -1, 1_000_000
-SPECIAL_ROW, KEY_ROW = 2_000_000, 3_000_000
+SPECIAL_ROW, KEY_ROW, WORN_ROW = 2_000_000, 3_000_000, 4_000_000
 #: from this width on the worn gear is beside the bag
 WIDE = 1150
 #: the list of changes is at least this high
@@ -171,6 +174,8 @@ class SaveEditorPage(QWidget):
         self._no_items = False                  # the game's items weren't read
         self._kind = MONEY
         self._at: dict[str, int | None] = {}
+        #: which rows the lists had when they were filled
+        self._filled: dict[str, list[int]] = {}
         self._adding = I.BAG                    # where the next new one goes
         self._put_back: tuple | None = None     # what was discarded
         self._bag_mod: Path | None = None       # where it was saved to
@@ -379,7 +384,8 @@ class SaveEditorPage(QWidget):
         middle = QHBoxLayout()
         middle.setSpacing(0)
         self._worn = WornView(self._art, self._pictures)
-        self._worn.chosen.connect(self._choose_worn)
+        self._worn.chosen.connect(lambda card: self._choose_worn(
+            _row(card) if isinstance(card, str) else card))
         self._worn.ammo.connect(self._go_to)
         self._details = self._build_details()
         self._side = self._build_side()
@@ -491,10 +497,22 @@ class SaveEditorPage(QWidget):
         col.addWidget(ed, 1)
         self._move = button(tr("save.page.move_to_storage"), "plain", 34)
         self._move.clicked.connect(self.move_item)
-        row = QHBoxLayout()
-        row.setContentsMargins(22, 4, 22, 8)
-        row.addWidget(self._move)
-        col.addLayout(row)
+        self._wear = button(tr("save.page.put_on"), "plain", 34)
+        self._wear.clicked.connect(self.wear_item)
+        self._remove = button(tr("save.page.remove"), "plain", 34)
+        self._remove.clicked.connect(self.remove_item)
+        rows = QVBoxLayout()
+        rows.setContentsMargins(22, 4, 22, 8)
+        rows.setSpacing(6)
+        rows.addWidget(self._move)
+        both = QHBoxLayout()
+        both.setSpacing(8)
+        both.addWidget(self._wear)
+        both.addWidget(self._remove)
+        rows.addLayout(both)
+        col.addLayout(rows)
+        for w, then in ((self._move, self._wear), (self._wear, self._remove)):
+            QWidget.setTabOrder(w, then)
         return details
 
     def _build_side(self) -> QWidget:
@@ -519,8 +537,11 @@ class SaveEditorPage(QWidget):
         self._keys = label("", "dim", 13)
         self._seen = button(tr("save.page.mark_seen"), "plain", 28, 12)
         self._seen.clicked.connect(self.mark_seen)
+        self._leftovers = button("", "plain", 28, 12)
+        self._leftovers.clicked.connect(self.remove_leftovers)
         foot.addWidget(self._group_name)
         foot.addStretch(1)
+        foot.addWidget(self._leftovers)
         foot.addWidget(self._seen)
         foot.addWidget(self._keys)
         side.addLayout(foot)
@@ -653,6 +674,8 @@ class SaveEditorPage(QWidget):
             self.show_kind(WORN)
         elif self._kind == BAG:
             self._worn.setVisible(wide)
+            if self._at[BAG] is not None:
+                self._forget_worn()
 
     def _fit_tools(self) -> None:
         room = self.width() - 36 - 22
@@ -1109,7 +1132,7 @@ class SaveEditorPage(QWidget):
             return set()
         rows = {_row(it.id) for it in (
             doc.bag if self._kind == BAG else doc.storage)
-            if it.changed or it.moved}
+            if it.changed or it.moved or it.id.startswith("worn/")}
         if self._kind == BAG and doc.money is not None and doc.money.changed:
             rows.add(MONEY_ROW)
         return rows
@@ -1142,20 +1165,42 @@ class SaveEditorPage(QWidget):
         # not for what is worn or can only be looked at
         self._move.setVisible(back or self._part() == BAG
                               and row != MONEY_ROW and not (
-            it is not None and it.only_shown))
+            it is not None and row >= SPECIAL_ROW))
         self._move.setEnabled(it is not None)
+        self._show_deeds()
+        n = len(doc.leftovers) if kind in _PLACES and not self._no_items \
+            else 0
+        self._leftovers.setText(tr("save.page.leftovers", n=f"{n:,}"))
+        self._leftovers.setVisible(n > 0)
         self._show_free()
         self._fit_tools()                   # the buttons say something else
+
+    def _show_deeds(self) -> None:
+        """What can be done with the chosen thing: put it on or take it off,
+        and take it out of the save."""
+        card = self._card()
+        it = self._doc.item(card) if card and card != S.MONEY else None
+        # what can't be put on because of how it is now says why when asked
+        self._wear.setText(tr("save.page.take_off" if it is not None
+                              and it.worn else "save.page.put_on"))
+        self._wear.setVisible(it is not None and (
+            it.worn or not it.stored
+            and self._catalog is not None and self._is_gear(it.key)))
+        self._remove.setVisible(it is not None and self._catalog is not None)
+
+    def _is_gear(self, key: int) -> bool:
+        return bool(G.fit(self._catalog, key).slots)
 
     def _fill_list(self) -> None:
         if self._doc is None:
             return
         lists = self._entries()
+        self._filled = _keys(lists)
         looked = bool(self._search.text().strip())
         for kind, found in lists.items():
             n = len(found)
             if kind == BAG and not looked:      # as many as fill its slots
-                n = sum(e.key < SPECIAL_ROW for e in found)
+                n = sum(not SPECIAL_ROW <= e.key < WORN_ROW for e in found)
             for of in (self._kind_buttons, self._place_buttons):
                 if kind in of:
                     of[kind].setText(tr(
@@ -1198,7 +1243,7 @@ class SaveEditorPage(QWidget):
         self._worn.title.setText(tr(_KINDS[WORN]))
         self._worn.show_gear(self._doc, self._catalog)
         self._worn.show_found(
-            lit if looked else None,
+            {self._worn_card(n) for n in lit} if looked else None,
             text if self._kind == WORN else "")
 
     def _take_first(self) -> None:
@@ -1209,14 +1254,20 @@ class SaveEditorPage(QWidget):
                                             or self._kind == WORN):
             row = self._worn.first_found()
             if row is not None:
-                self._choose_worn(row)
+                self._choose_worn(_row(row) if isinstance(row, str) else row)
                 self._worn.take_focus()
 
     def _choose(self, row: int) -> None:
         if self._at[self._kind] != row:
             self._editor.settle()
             self._at[self._kind] = row
+            self._forget_worn()
             self._show_item()
+
+    def _forget_worn(self) -> None:
+        """Only one thing is chosen where the worn gear is beside the bag."""
+        if self._kind == BAG and self._wide:
+            self._at[WORN] = None
 
     def _choose_worn(self, row: int | None) -> None:
         """Something worn, ``K.AMMO`` for the arrows, or None: the slot is
@@ -1242,7 +1293,12 @@ class SaveEditorPage(QWidget):
         if part == WORN and row == K.AMMO:  # they lie in the bag
             arrows = self._doc.ammo
             return arrows.id if arrows is not None else ""
-        return f"{WORN}/{row}" if part == WORN else _card_of(row)
+        return _card_of(row)
+
+    @staticmethod
+    def _worn_card(row: int | None) -> str | int | None:
+        """What the drawing of the worn gear calls it."""
+        return row if row in (None, K.AMMO) else _card_of(row)
 
     def _model(self) -> D.RecordModel | None:
         """What is chosen, as the mod maker shows an item."""
@@ -1267,11 +1323,18 @@ class SaveEditorPage(QWidget):
                 self._camp_titles.add(place.title)
         else:
             it = doc.item(card)
+            if it is None:
+                return None
             title, key, note = it.title, it.key, it.note
-            if it.worn or it.only_shown:    # in the language of now
-                note = tr("save.save.item_worn" if it.worn else
-                          "save.save.item_only_shown")
-            about = tr("save.page.wearing_this" if it.worn else
+            own = card.startswith("worn/")
+            if own or it.only_shown:        # in the language of now
+                note = tr("save.save.item_only_shown" if it.only_shown else
+                          "save.save.item_worn" if it.worn else
+                          "save.save.item_taken_off")
+            about = tr("save.page.wearing_next" if it.worn and not own else
+                       "save.page.wearing_this" if it.worn else
+                       "save.page.taken_off_next" if own and not
+                       it.only_shown else
                        "save.page.in_storage" if it.stored else
                        "save.page.special_good"
                        if it.only_shown == K.SPECIAL_GOODS else
@@ -1297,7 +1360,7 @@ class SaveEditorPage(QWidget):
                 s.name == S.COUNT and shown.slots > 1
                 and (s.changed or it.added) and s.hint))))
                 for s in it.settings)
-            if self._no_items and not it.worn:
+            if self._no_items and not own:
                 note = tr("save.page.only_money_now")
         shows = D.Card(D.ITEM_CARD, title, settings=settings)
         return D.RecordModel(
@@ -1307,7 +1370,8 @@ class SaveEditorPage(QWidget):
 
     def _show_item(self) -> None:
         self._show_place()
-        self._worn.select(self._at[WORN] if self._part() == WORN else None)
+        self._worn.select(self._worn_card(self._at[WORN])
+                          if self._part() == WORN else None)
         m = self._model()
         self._dress()
         if m is None:
@@ -1359,22 +1423,29 @@ class SaveEditorPage(QWidget):
         self._see.setEnabled(n > 0 or not self._changes.isHidden())
         self._discard.setEnabled(n > 0)
         self._save.setEnabled(n > 0)
-        for kind in _PLACES:
+        for kind in (*_PLACES, WORN):
             at = self._at[kind]
-            it = self._doc.item(_card_of(at)) if at is not None else None
-            if at not in (None, MONEY_ROW) and (
-                    it is None or _kind_of(it) != kind):
+            if at in (None, MONEY_ROW):     # that is K.AMMO too
+                continue
+            it = self._doc.item(_card_of(at))
+            if it is None or _kind_of(it) != kind:
                 self._at[kind] = None       # it was undone, or moved
+                if kind == WORN and it is not None and _kind_of(it) == BAG \
+                        and self._kind == BAG and self._at[BAG] is None:
+                    self._at[BAG] = at
+                    self._list.select(at)
                 self._show_item()
         if self._at[WORN] == K.AMMO and self._doc.ammo is None:
             self._at[WORN] = None
             self._show_item()
         self._show_place()
-        rows = self._entries().get(self._kind, [])
+        lists = self._entries()
+        rows = lists.get(self._kind, [])
         if self._kind in _PLACES:
             rows = self._in_group(rows)
-        self._worn.show_gear(self._doc, self._catalog)  # its arrows
-        if [e.key for e in rows] != self._list.entries.keys():
+        drawn = self._worn.show_gear(self._doc, self._catalog)  # its arrows
+        if _keys(lists) != self._filled or drawn \
+                and self._search.text().strip():
             self._fill_list()
         self._list.entries.renew(rows)
         self._list.entries.set_changed(self._changed_rows())
@@ -1558,6 +1629,137 @@ class SaveEditorPage(QWidget):
         self._say(tr("save.page.stays_in_bag" if it.moved else
                      "save.page.goes_to_storage", item=it.title),
                   "label" if it.moved else "good")
+
+    def _do(self, deed: Callable[[], None]) -> bool:
+        """Change something about what is chosen, or say why that can't
+        be."""
+        try:
+            deed()
+        except S.SaveProblem as e:
+            self._say(str(e), "bad")
+            return False
+        return True
+
+    def _follow(self, card: str) -> None:
+        """Show what is chosen where it is now, or nothing when it is
+        gone."""
+        part = self._part()
+        self._at[part] = None
+        it = self._doc.item(card)
+        if it is not None:
+            there = _kind_of(it)
+            if there == WORN and self._wide and self._kind == BAG:
+                self._at[BAG] = None
+            if there == self._kind or there == WORN and self._wide:
+                self._at[there] = _row(card)
+        self._list.setFocus()               # the button may be gone
+        self._after_edit()
+        self._show_item()
+
+    def wear_item(self) -> None:
+        """Put what is chosen on, after asking where when there is more than
+        one slot for it, or take it off."""
+        self._editor.settle()
+        card = self._card()
+        it = self._doc.item(card)
+        if it is None:
+            return
+        if it.worn:
+            if self._do(lambda: self._doc.take_off(card)):
+                self._follow(card)
+                self._say(self._what_came(card, it.title))
+            return
+        slots = self._doc.wear_slots(card)
+        if len(slots) < 2:
+            self.wear_in(card, None)
+            return
+        menu = QMenu(self)
+        for slot in slots:
+            now = self._doc.wearing(slot)
+            name = self._worn.name_of(slot)
+            menu.addAction(tr("save.page.slot_empty", slot=name)
+                           if now is None else tr(
+                "save.page.slot_holds", slot=name, item=now.title)
+                ).triggered.connect(
+                    lambda _c=False, s=slot: self.wear_in(card, s))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self._wear.mapToGlobal(self._wear.rect().topLeft()))
+
+    def wear_in(self, card: str, slot: int | None) -> None:
+        """Put something on in this slot, or in the only one there is."""
+        title = self._doc.item(card).title
+        if self._do(lambda: self._doc.wear(card, slot)):
+            self._follow(card)
+            self._say(self._what_came(card, title))
+
+    def _what_came(self, card: str, title: str) -> str:
+        """What putting something on or taking it off comes to."""
+        if not any(c.id.startswith(f"{card}|") for c in self._doc.changes()):
+            return tr("save.page.as_in_save", item=title)
+        it = self._doc.item(card)
+        if it.worn:
+            said = tr("save.page.is_put_on", item=title)
+        elif it.only_shown:
+            said = tr("save.page.goes_to_place", item=title, place=tr(
+                "save.page.special_good" if it.only_shown == K.SPECIAL_GOODS
+                else "save.page.key_items"))
+        else:
+            said = tr("save.page.goes_to_bag", item=title)
+        return " ".join((said, tr("save.page.not_tried")))
+
+    def remove_item(self) -> None:
+        """Take what is chosen out of the save for good."""
+        self._editor.settle()
+        card = self._card()
+        it = self._doc.item(card)
+        if it is None:
+            return
+        if why := self._doc.why_not_remove(card):
+            self._say(why, "bad")
+            return
+        # a quest may wait for those, and nobody sells them
+        if self._doc.asks_first(card) and not self._ask(
+                tr("save.page.remove_ask", item=it.title),
+                tr("save.page.remove_key"), tr("save.page.remove")):
+            return
+        if self._do(lambda: self._doc.remove(card)):
+            self._follow(card)
+            self._say(tr("save.page.undone_new" if it.added else
+                         "save.page.is_removed", item=it.title), "label")
+
+    def remove_leftovers(self) -> None:
+        """Take out all that isn't in the game's list of items."""
+        self._editor.settle()
+        things = self._doc.leftovers
+        if not things:
+            return
+        some = in_a_row([it.title for it in things[:8]]) if len(
+            things) < 9 else tr("save.save.list_more", names=in_a_row(
+                [it.title for it in things[:8]]), n=f"{len(things) - 8:,}")
+        if not self._ask(tr("save.page.leftovers_ask"), tr(
+                "save.page.leftovers_text", items=some),
+                tr("save.page.remove")):
+            return
+
+        def deed() -> None:
+            for it in things:
+                self._doc.remove(it.id)
+        was, card = self._doc.changes_now(), self._card()
+        if not self._do(deed):
+            self._doc.bring_back(was)
+        elif card and self._doc.item(card) is None:
+            self._follow(card)
+        else:
+            self._after_edit()
+
+    def _ask(self, title: str, text: str, yes: str) -> bool:
+        box = look.warn(MessageBox(title, text, self.window()))
+        box.yesButton.setText(yes)
+        box.cancelButton.setText(tr("save.page.go_back"))
+        try:
+            return bool(box.exec())
+        finally:
+            box.deleteLater()
 
     def change_size(self) -> None:
         """Give the storage all its slots, take that back, or only out of the
@@ -1760,6 +1962,8 @@ class SaveEditorPage(QWidget):
         kind = _kind_of(it) if it is not None else BAG
         if it is not None:
             self._at[kind] = _row(card)
+            if kind == BAG:
+                self._at[WORN] = None
             if self._group not in (K.ALL, *self._doc.shown(it).tabs):
                 self._group = K.ALL
                 self._groups.choose(K.ALL)
@@ -1829,17 +2033,18 @@ class SaveEditorPage(QWidget):
         if e is not None:
             self._failed(e, tr("save.page.save_failed"))
             return
-        places = {kind: self._doc.place_of(_card_of(at)) for kind in _PLACES
-                  if (at := self._at[kind]) is not None
-                  # those stay as they are
-                  and at != MONEY_ROW and at < SPECIAL_ROW}
+        places = {kind: self._doc.place_of(_card_of(at))
+                  for kind in (*_PLACES, WORN)
+                  # MONEY_ROW is K.AMMO too
+                  if (at := self._at[kind]) not in (None, MONEY_ROW)}
         self._map.saved(self._doc)
         mod = self._doc.bag_change and self._doc.bag_needs_mod
         self._doc, _backup = task.result
         self._put_back = None
         for kind, at in places.items():     # places move up for a new item
-            card = self._doc.in_slot(*at) \
-                if at is not None and at[1] == _PLACES[kind] else None
+            card = self._doc.in_slot(*at) if at is not None and (
+                at[1] == S.WORN) == (kind == WORN) and (
+                at[1] == _PLACES[STORAGE]) == (kind == STORAGE) else None
             self._at[kind] = _row(card) if card else None
         self.show_kind(self._kind)
         self._journal.go_on_with_names()
@@ -1989,19 +2194,24 @@ def _row(card: str) -> int:
     """The row of an item (``SavedItem.id``)."""
     kind, _, n = card.partition("/")
     return MONEY_ROW - int(n) if kind == "new" else int(n) + {
-        "store": STORE_ROW, "special": SPECIAL_ROW, "key": KEY_ROW
-        }.get(kind, 0)
+        "store": STORE_ROW, "special": SPECIAL_ROW, "key": KEY_ROW,
+        "worn": WORN_ROW}.get(kind, 0)
 
 
 def _card_of(row: int) -> str:
-    """:func:`_row` the other way round for what isn't worn, and the money's
-    own."""
+    """:func:`_row` the other way round, and the money's own."""
     return S.MONEY if row == MONEY_ROW else \
         f"new/{MONEY_ROW - row}" if row < 0 else \
         f"bag/{row}" if row < STORE_ROW else \
         f"store/{row - STORE_ROW}" if row < SPECIAL_ROW else \
         f"special/{row - SPECIAL_ROW}" if row < KEY_ROW else \
-        f"key/{row - KEY_ROW}"
+        f"key/{row - KEY_ROW}" if row < WORN_ROW else \
+        f"worn/{row - WORN_ROW}"
+
+
+def _keys(lists: dict[str, list[D.Entry]]) -> dict[str, list[int]]:
+    """Which rows there are."""
+    return {kind: [e.key for e in rows] for kind, rows in lists.items()}
 
 
 def _kind_of(it: S.SavedItem) -> str:

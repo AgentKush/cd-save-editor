@@ -83,12 +83,7 @@ KNOWLEDGE = [
 
 
 def _types() -> list:
-    more = [("_inventoryType", "InventoryKey", 0, 2),
-            ("_inventorySlotNo", "TInventorySlotNo", 0, 2),
-            ("_useItemReserveSlotKey", "ReserveSlotKey", 0, 4),
-            ("_itemKey", "ItemKey", 0, 4)]
-    return [(n, [*f, *more] if n.startswith("UseItem") else f)
-            for n, f in Y.TYPES] + KNOWLEDGE
+    return Y.TYPES + KNOWLEDGE
 
 
 def _held(inventory: int, *things) -> tuple[str, dict]:
@@ -113,7 +108,7 @@ def _body(items=None, arrows: dict | None = None) -> bytes:
     del no_slot[1]["_slotNo"]
     return Y.body([
         ("EquipmentSaveData", {
-            "_list": [("EquipElementSaveData", {"_item": x})
+            "_list": [("EquipSlotElementSaveData", {"_item": x})
                       for x in (*gear, no_slot)],
             "_useItemSaveList": [("UseItemReserveSlotElementSaveData", {
                 "_useItemReserveSlotKey": 1000014, "_inventoryType": 2,
@@ -320,7 +315,7 @@ def test_what_is_only_shown_cant_be_changed(make):
             doc.move(it.id)
         for change in (S.COUNT, S.MOVED, S.ADDED):
             doc.undo(f"{it.id}|{change}")
-        assert doc.slot_of(it.id) is None and doc.place_of(it.id) is None
+        assert doc.place_of(it.id) == (doc.slot_of(it.id), it.only_shown)
         assert it.id not in doc._at
     assert doc.changes_now() == before and not doc.changes()
     ids = {it.id for it in things}

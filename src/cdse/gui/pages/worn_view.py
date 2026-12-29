@@ -244,8 +244,8 @@ class _Ring(QWidget):
 class WornView(QWidget):
     """The worn gear with its title."""
 
-    #: the number of a thing in ``OpenSave.worn``, ``K.AMMO`` for the arrows,
-    #: or None for an empty slot
+    #: the card of what is worn there, ``K.AMMO`` for the arrows, or None for
+    #: an empty slot
     chosen = Signal(object)
     #: the card of the arrows, which lie in the bag: go there
     ammo = Signal(str)
@@ -270,13 +270,14 @@ class WornView(QWidget):
         #: what is drawn now
         self._now: tuple = ()
 
-    def show_gear(self, doc: OpenSave, catalog: Catalog | None) -> None:
-        """What is worn in this save. The chosen one stays chosen."""
+    def show_gear(self, doc: OpenSave, catalog: Catalog | None) -> bool:
+        """What is worn in this save. The chosen one stays chosen. Whether
+        it had to be drawn anew comes back."""
         ammo = doc.ammo
         now = (catalog, doc.worn, ammo)
         if self._now and all(a is b or a == b for a, b in zip(
                 now, self._now, strict=True)):
-            return
+            return False
         self._now = now
         was = self.current()
         at: dict[int, SavedItem] = {}
@@ -288,10 +289,7 @@ class WornView(QWidget):
             else:
                 others.append(it)
 
-        def name(slot: int) -> str:
-            return K.slot_name(catalog, slot) or (
-                tr("save.page.slot_ammo") if slot == K.AMMO else
-                tr("save.page.slot_number", n=slot))
+        name = self.name_of
         slots = []
         for place in K.PLACES:
             it = ammo if place.slot == K.AMMO else at.get(place.slot)
@@ -306,6 +304,13 @@ class WornView(QWidget):
         self.ring.put(slots)
         self.select(was)
         self._area.fit()
+        return True
+
+    def name_of(self, slot: int) -> str:
+        """What a slot is called."""
+        return K.slot_name(self._now[0] if self._now else None, slot) or (
+            tr("save.page.slot_ammo") if slot == K.AMMO else
+            tr("save.page.slot_number", n=slot))
 
     def _clicked(self, s: _Slot) -> None:
         if _number(s) == K.AMMO and not self.ring.walking:
@@ -313,7 +318,7 @@ class WornView(QWidget):
         else:
             self.chosen.emit(_number(s))
 
-    def current(self) -> int | None:
+    def current(self) -> str | int | None:
         return next((_number(s) for s in self.ring.slots if s.isChecked()),
                     None)
 
@@ -322,12 +327,12 @@ class WornView(QWidget):
         return next((s.accessibleName() for s in self.ring.slots
                      if s.isChecked()), "")
 
-    def select(self, number: int | None) -> None:
-        """Show the thing with this number as chosen, or nothing."""
+    def select(self, number: str | int | None) -> None:
+        """Show this as chosen, or nothing."""
         self.ring.check(None if number is None else next(
             (s for s in self.ring.slots if _number(s) == number), None))
 
-    def first_found(self) -> int | None:
+    def first_found(self) -> str | int | None:
         """The first thing that is looked for, as ``chosen`` says it."""
         return next((n for s in self.ring.slots if s.found
                      and (n := _number(s)) is not None), None)
@@ -338,7 +343,7 @@ class WornView(QWidget):
             if s.isChecked():
                 s.setFocus()
 
-    def show_found(self, numbers: set[int] | None, text: str = "") -> None:
+    def show_found(self, numbers: set | None, text: str = "") -> None:
         """Only these are what is looked for; None: nothing is."""
         for s in self.ring.slots:
             s.set_found(numbers is None or _number(s) in numbers)
@@ -346,12 +351,11 @@ class WornView(QWidget):
         self.found.setVisible(bool(text))
 
 
-def _number(s: _Slot) -> int | None:
-    """Its number in ``OpenSave.worn``, ``K.AMMO`` for the arrows."""
+def _number(s: _Slot) -> str | int | None:
+    """The card of what it has, ``K.AMMO`` for the arrows."""
     if s.place.slot == K.AMMO:
         return K.AMMO if s.item is not None else None
-    return int(s.item.id.partition("/")[2]) \
-        if s.item is not None and s.item.worn else None
+    return s.item.id if s.item is not None and s.item.worn else None
 
 
 class _Area(SmoothScrollArea):

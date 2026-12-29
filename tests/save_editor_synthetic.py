@@ -49,10 +49,15 @@ TYPES: list[tuple[str, list[tuple[str, str, int, int]]]] = [
                             ("_itemKey", "ItemKey", 0, 4)]),
     ("EquipmentSaveData", [
         ("_list", OBJ, 6, 0), ("_useItemSaveList", OBJ, 6, 0)]),
-    ("EquipElementSaveData", [
+    ("EquipSlotElementSaveData", [
         ("_item", OBJ, 4, 8), ("_occupiedSlotNo", "TEquipSlotNo", 0, 2)]),
     ("UseItemReserveSlotElementSaveData", [
-        ("_reserveItemNo", "ItemNo", 0, 8), ("_reserveItem", OBJ, 4, 8)]),
+        ("_inventoryType", "InventoryKey", 0, 2),
+        ("_inventorySlotNo", "TInventorySlotNo", 0, 2),
+        ("_useItemReserveSlotKey", "ReserveSlotKey", 0, 4),
+        ("_reserveItemNo", "ItemNo", 0, 8), ("_itemKey", "ItemKey", 0, 4),
+        ("_equipSlotNo", "TEquipSlotNo", 0, 2),
+        ("_reserveItem", OBJ, 4, 8)]),
     ("StoreSaveData", [
         ("_storeSoldItemDataList", OBJ, 7, 0), ("_flags", "uint16", 3, 2),
         ("_absent", OBJ, 7, 0)]),
@@ -246,9 +251,9 @@ def save_body(items=None, worn_level: int = 1, types=TYPES, places=(),
     return body([
         ("EquipmentSaveData", {
             "_list": [
-                ("EquipElementSaveData", {
+                ("EquipSlotElementSaveData", {
                     "_item": item(SWORD, 90, 1, 0, worn_level)}),
-                ("EquipElementSaveData", {
+                ("EquipSlotElementSaveData", {
                     "_item": ("ItemSaveData", {"_itemNo": NO_NUMBER})})],
             "_useItemSaveList": [
                 ("UseItemReserveSlotElementSaveData", {
@@ -326,7 +331,8 @@ def _record(name: str, internal: str = "", *, stack: int = 100, cap: int = 0,
             bag: int = 2, money: int = 0, kind: int = 31, timed: int = 0,
             cooldown: int = 1000, new: tuple | None = None, group: int = 1,
             shared: int = 1, charge: int = 2, uses: tuple = (1, 1, 1),
-            wear: int = 65535, holds: tuple = (), inside: int = 18
+            wear: int = 65535, holds: tuple = (), inside: int = 18,
+            gear: int = 0, tribes: tuple = (), too: tuple = ()
             ) -> tuple[str, str, dict]:
     return name, internal or name.replace(" ", "_"), {
         "_maxStackCount": stack, "_applyMaxStackCap": cap,
@@ -352,8 +358,19 @@ def _record(name: str, internal: str = "", *, stack: int = 100, cap: int = 0,
                                  "m5": 0}},
         "_itemGroupInfoList": [group],
         "_itemIconList": [], "_itemDesc": {"index": 0}, "_itemMemo": b"",
-        "_prefabDataList": [], "_gimmickInfo": 0, "_priceList": [],
+        "_prefabDataList": [{"m4": list(tribes)}, {"m4": []}],
+        "_equipTypeInfo": gear, "_occupiedEquipSlotDataList": {
+            "flag": 1, "value": [{"m0": 7, "m1": list(too)}]}
+        if too else {"flag": 0}, "_gimmickInfo": 0, "_priceList": [],
         "_emojiTextureID": 3938836851, "_inspectDataList": {"flag": 0}}
+
+
+#: kinds of gear, and the slots of the character that they go in
+BLADE, GUARD, BAND, HAT, BELL = 9001, 9002, 9003, 9004, 9005
+GEAR_SLOTS = {0: (BLADE,), 1: (GUARD, BLADE), 3: (HAT,), 10: (BAND,),
+              11: (BAND,), 15: (BELL,), 22: (BLADE,)}
+#: the tribe that Kliff's gear is made for, and another's
+HIS, HERS = 4234598676, 650024735
 
 
 class FakeCatalog:
@@ -371,14 +388,15 @@ class FakeCatalog:
     records: ClassVar[dict] = {
         1: _record("Copper", stack=100_000, money=1),
         OATS: _record("Oats"),
-        SWORD: _record("Sydmon Sword", stack=1, levels=11, kind=56),
+        SWORD: _record("Sydmon Sword", stack=1, levels=11, kind=56,
+                       gear=BLADE, tribes=(HERS, HIS)),
         HIDE: _record("Long Hair Hide"),
         ARTIFACT: _record("Abyss Artifact", stack=10),
         PEARL_HAT: _record("Kairos Helm", stack=1, preorder=1, levels=11),
         QUEST: _record("Replenishing Arrows", bag=5),
         PAPER: _record("Prison Key", stack=5, category=4001),
         TWIN: _record("Barley"),
-        RING: _record("Old Ring", stack=1, levels=11),
+        RING: _record("Old Ring", stack=1, levels=11, gear=BAND),
         9: _record("Haven for Pets", "Pet_Slot_Expansion_2_1"),
         10: _record("Refinement Token", stack=10, cap=1),
         11: _record("Plain Gloves", stack=1, levels=1),
@@ -402,10 +420,12 @@ class FakeCatalog:
         LURE: _record("Lure", timed=1, category=3201),
         POTION: _record("Potion", kind=41),
         HELM: _record("Shadow Helm", stack=1, levels=11, kind=24, timed=1,
-                      shared=0, cooldown=10_000, new=(3, (DAGGER,), 1)),
+                      shared=0, cooldown=10_000, new=(3, (DAGGER,), 1),
+                      gear=HAT, tribes=(HERS,)),
         SHIELD: _record("Ringing Shield", stack=1, levels=11, kind=33,
-                        charge=1, uses=(3, 3, 3)),
-        DAGGER: _record("Worn Dagger", stack=1, kind=12, wear=100),
+                        charge=1, uses=(3, 3, 3), gear=GUARD),
+        DAGGER: _record("Worn Dagger", stack=1, kind=12, wear=100,
+                        gear=BLADE, too=(1,)),
         CHEST: _record("Seed Chest", stack=1, kind=17, holds=(OATS,)),
         FULL: _record("Full Chest", stack=1, new=(0, (), 0), inside=0),
         ODD: _record("Odd Hourglass", stack=1, uses=(1, 2, 3)),
@@ -468,8 +488,13 @@ class FakeCatalog:
                 3: "ItemGroup_Equip_contributionitem", 4: "ItemGroup_money"}
 
     def other_fields(self, stem, key, names):
+        if stem == "equipslotinfo":
+            assert (key, list(names)) == (1, ["_list"])
+            return {"_list": [{"m0": {"m0": list(kinds), "m2": slot}}
+                              for slot, kinds in GEAR_SLOTS.items()]}
         assert stem == "inventory"
-        room = {2: (self.slots, 240), 8: (self.chest_slots, 1000)}[key]
+        room = {2: (self.slots, 240), 8: (self.chest_slots, 1000),
+                4: (100, 100), 5: (300, 300)}[key]
         room = dict(zip(("_defaultSlotCount", "_maxSlotCount"), room,
                         strict=True))
         return {n: room[n] for n in names}

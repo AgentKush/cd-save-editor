@@ -1,0 +1,588 @@
+"""Taking things out of a save, and putting gear on and taking it off. On
+made-up saves, and on real ones with the game's own tables (skipped without
+``CDSE_TEST_SAVES`` and ``CDSE_GAME_DIR``; see ``test_save_editor_real``).
+"""
+from __future__ import annotations
+
+import pytest
+
+from cdse.engine import save_editor as S
+from cdse.engine import save_file as F
+from cdse.engine import save_gear as G
+from cdse.engine import save_items as I
+from cdse.engine import save_journal as N
+from cdse.engine import save_look as K
+from tests import save_editor_synthetic as Y
+from tests.test_save_editor_real import cat, slot  # noqa: F401 - fixtures
+
+pytestmark = pytest.mark.save_editor
+CATALOG = Y.FakeCatalog()
+#: an item that no table has: a mod's
+STRAY = 77_000_001
+NO_SLOT = 0xFFFF
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "backups_folder", lambda: tmp_path / "backups")
+    monkeypatch.setattr(S, "game_running", lambda: False)
+    return tmp_path / "save" / "slot0"
+
+
+def has_dlc(monkeypatch, yes: bool) -> None:
+    """Whether the DLC's tables can be read; the made-up saves have it."""
+    monkeypatch.setattr(S.dlc_gate, "access", lambda *_a, **_k:
+                        S.dlc_gate.DlcAccess(1, "DLC", "", yes))
+
+
+def worn(key: int, no: int, at: int, **more) -> tuple[str, dict]:
+    return "EquipSlotElementSaveData", {"_item": Y.item(key, no, 1, at,
+                                                        **more)}
+
+
+def quick(at: int, key: int, no: int, **more) -> tuple[str, dict]:
+    return G.QUICK, {"_useItemReserveSlotKey": at, "_reserveItemNo": no,
+                     "_itemKey": key, "_reserveItem": Y.item(key, no),
+                     **more}
+
+
+def made(folder, bag=(), gear=(), held=(), key=(), chest=None, goods=(),
+         catalog=CATALOG) -> S.OpenSave:
+    def place(n: int, things) -> tuple[str, dict]:
+        return "InventoryElementSaveData", {"_inventoryKey": n,
+                                            "_itemList": list(things)}
+    body = Y.body([
+        ("EquipmentSaveData", {"_list": list(gear),
+                               "_useItemSaveList": list(held)}),
+        ("InventorySaveData", {"_platformUniqueId": 1, "_inventorylist": [
+            place(5, key), place(4, goods),
+            *([Y.chest(chest)] if chest is not None else []),
+            ("InventoryElementSaveData", {
+                "_inventoryKey": 2, "_varyExpandSlotCount": 0,
+                "_itemList": list(bag)})]}),
+        ("StoreSaveData", {"_flags": b"\1\0\2\0"}), Y.camp(lv0=1)])
+    Y.write_slot(folder, save=body)
+    return S.open_save(S.Slot("Slot 0", folder), catalog)
+
+
+def state(doc: S.OpenSave) -> tuple:
+    """(item, slot) of all that is there."""
+    return ([(it.key, doc.slot_of(it.id)) for it in doc.bag],
+            [(it.key, it.worn_at) for it in doc.worn])
+
+
+def stored(doc: S.OpenSave) -> list[F.Obj]:
+    return [x for b in doc._body.blocks if b.type.name in (
+        "InventorySaveData", "EquipmentSaveData") for x in S._items(S._own(b))]
+
+
+def but_its_slot(x: F.Obj) -> list:
+    return [v for f, v in zip(x.type.fields, x.values, strict=True)
+            if f.name != "_slotNo"]
+
+
+def by_number(doc: S.OpenSave) -> dict[int, F.Obj]:
+    return {x.int("_itemNo"): x for x in stored(doc)}
+
+
+BAG = [Y.item(Y.SWORD, 21, 1, 0, 3), Y.item(Y.RING, 22, 1, 1),
+       Y.item(Y.OATS, 23, 40, 2), Y.item(Y.HELM, 24, 1, 3),
+       Y.item(Y.SHIELD, 25, 1, 4), Y.item(Y.DAGGER, 26, 1, 5)]
+GEAR = [worn(Y.SWORD, 11, 0, _enchantLevel=2), worn(Y.RING, 12, 10)]
+
+
+# ── taking out ─────────────────────────────────────────────────────────
+
+
+def test_anything_can_be_taken_out(folder):
+    doc = made(folder, BAG, GEAR, key=[
+        Y.item(Y.QUEST, 31, 1, 2), Y.item(STRAY, 32, 1, 0)],
+        goods=[Y.item(Y.SPOON, 33, 1, 0)], chest=[Y.item(Y.HIDE, 34, 9, 6)])
+    gone = [doc.bag[2].id, doc.worn[1].id, doc.key_items[0].id,
+            doc.special[0].id, doc.storage[0].id]
+    numbers = {23, 12, 32, 33, 34}
+    before = {n: x.values for n, x in by_number(doc).items()}
+    for card in gone:
+        assert not doc.why_not_remove(card)
+        doc.remove(card)
+        assert doc.item(card) is None and doc.why_not_remove(card)
+        with pytest.raises(S.SaveProblem):
+            doc.remove(card)
+    assert [c.text for c in doc.changes()] == [
+        "Oats: 40 removed", "Old Ring: removed", f"Item {STRAY}: removed",
+        "Silver Spoon: removed", "Long Hair Hide: 9 removed"]
+    assert doc.bag_used == 5 and not doc.storage_used
+    done, backup = S.save(doc)
+    after = by_number(done)
+    assert after.keys() == before.keys() - numbers
+    assert all(x.values == before[n] for n, x in after.items())
+    assert (backup.folder / S.SAVE).read_bytes() == doc._raw
+
+
+def test_what_a_mod_left_is_found_and_goes_from_everywhere(
+        folder, monkeypatch):
+    has_dlc(monkeypatch, True)
+    things = [Y.item(STRAY, 41, 1, 7), *BAG]
+    doc = made(folder, things, [*GEAR, worn(STRAY, 42, 3)],
+               [quick(5, STRAY, 41)], chest=[Y.item(STRAY + 1, 43, 2, 0)],
+               key=[Y.item(STRAY, 44, 1, 0), Y.item(Y.QUEST, 45, 1, 1)])
+    left = doc.leftovers
+    assert [it.key for it in left] == [STRAY, STRAY, STRAY + 1, STRAY]
+    for it in left:
+        doc.remove(it.id)
+    assert not doc.leftovers
+    done = S.save(doc)[0]
+    assert not {STRAY, STRAY + 1} & {
+        x.int("_itemKey") for b in done._body.blocks for x in b.walk()}
+
+
+def test_without_the_dlc_its_things_are_no_leftovers(folder, monkeypatch):
+    doc = made(folder, [Y.item(STRAY, 41), Y.item(Y.DLC, 42, 1, 1)])
+    has_dlc(monkeypatch, True)
+    assert [it.key for it in doc.leftovers] == [STRAY]
+    has_dlc(monkeypatch, False)
+    assert doc.leftovers == ()          # they may be the DLC's
+    doc.remove("bag/0")                 # but it can go
+    assert [it.key for it in S.save(doc)[0].bag] == [Y.DLC]
+    assert made(folder, [Y.item(STRAY, 41)], catalog=None).leftovers == ()
+
+
+def test_a_quick_slot_is_emptied_with_what_it_held(folder):
+    doc = made(folder, BAG, GEAR, [
+        quick(1000028, Y.OATS, 23, _inventoryType=2, _inventorySlotNo=2,
+              _equipSlotNo=NO_SLOT),
+        quick(1000000, Y.OATS, 23, _inventoryType=2, _inventorySlotNo=2,
+              _equipSlotNo=NO_SLOT),
+        quick(1000026, Y.RING, 12, _inventorySlotNo=NO_SLOT,
+              _equipSlotNo=10)])
+    doc.remove(doc.bag[2].id)
+    done = S.save(doc)[0]
+    food, arrows, ring = done._body.block("EquipmentSaveData").list(
+        "_useItemSaveList")
+    for q in (food, arrows):
+        x = q.raw("_reserveItem")
+        assert not q.has("_reserveItemNo") and not q.has("_itemKey")
+        assert q.int("_equipSlotNo") == NO_SLOT
+        assert {f.name: x.int(f.name) for f, v in zip(
+            x.type.fields, x.values, strict=True) if v is not None} == {
+            "_saveVersion": 1, "_itemNo": (1 << 64) - 1,
+            "_chargedUseableCount": 0}
+    assert (food.has("_inventoryType"), food.int("_inventorySlotNo")) == (
+        False, NO_SLOT)
+    assert (arrows.int("_inventoryType"), arrows.has("_inventorySlotNo")) \
+        == (2, False)
+    assert ring.int("_reserveItemNo") == 12
+
+
+def test_taking_out_can_be_taken_back(folder):
+    doc = made(folder, BAG, GEAR)
+    sword, ring = doc.bag[0].id, doc.worn[1].id
+    was = state(doc)
+    doc.set(sword, S.REFINE, 7)
+    doc.remove(sword)
+    doc.remove(ring)
+    assert [c.id for c in doc.changes()] == [
+        f"{sword}|{S.REMOVED}", f"{ring}|{S.REMOVED}"]
+    I.offers(CATALOG)
+    new = doc.add(Y.BRICK)
+    assert doc.slot_of(new) == 0            # its slot was free
+    doc.undo(f"{sword}|{S.REMOVED}")
+    assert doc.slot_of(sword) == 0 and doc.slot_of(new) == 6
+    assert doc.item(sword).refine == 3
+    doc.undo(f"{ring}|{S.REMOVED}")
+    doc.remove(new)                         # that was never there
+    assert state(doc) == was and not doc.changes()
+
+
+def test_no_key_item_goes_together_with_the_quests(folder):
+    doc = made(folder, BAG, key=[Y.item(Y.QUEST, 31, 1, 2)])
+    card = doc.key_items[0].id
+    doc.remove(card)
+    doc._edits[f"{N.CARD}5", N.ON] = 1
+    with pytest.raises(S.SaveProblem, match="Replenishing Arrows"):
+        S.save(doc)
+    doc._gone.clear()
+    with pytest.raises(S.SaveProblem, match="quests"):
+        doc.remove(card)
+    assert not doc.why_not_remove(doc.bag[0].id)
+
+
+# ── worn gear ──────────────────────────────────────────────────────────
+
+
+def test_putting_on_swaps_with_what_is_worn(folder):
+    doc = made(folder, BAG, GEAR)
+    mine, old = doc.bag[0].id, doc.worn[0].id
+    before = by_number(doc)
+    assert doc.wear_slots(mine) == (0,)     # not in the shield's
+    doc.set(mine, S.REFINE, 5)
+    doc.wear(mine)
+    assert doc.item(mine).worn_at == 0 and doc.item(mine).worn
+    assert not doc.item(old).worn and doc.slot_of(old) == 0
+    assert doc.in_slot(0) == old and doc.place_of(mine) == (0, S.WORN)
+    text = {c.text: c.follows for c in doc.changes()}
+    assert text["Sydmon Sword: put on"] is False
+    assert text["Sydmon Sword: taken off"] is True
+    assert doc.bag_used == 6
+    done = S.save(doc)[0]
+    after = by_number(done)
+    assert after.keys() == before.keys()
+    for no, x in after.items():
+        if no != 21:
+            assert but_its_slot(x) == but_its_slot(before[no])
+    assert after[21].int("_enchantLevel") == 5
+    assert [(x.raw("_item").int("_itemNo"), x.raw("_item").int("_slotNo"))
+            for x in done._body.block("EquipmentSaveData").list("_list")] \
+        == [(21, 0), (12, 10)]
+    assert done.bag[0].refine == 2 and done.worn[0].refine == 5
+
+
+def test_a_free_slot_goes_first_and_another_can_be_chosen(folder):
+    doc = made(folder, BAG, GEAR)
+    ring = doc.bag[1].id
+    assert doc.wear_slots(ring) == (11, 10)
+    doc.wear(ring, 10)
+    assert [it.worn_at for it in doc.worn] == [0, 10]
+    doc.wear(ring, 11)                      # it moves, and the old one
+    assert sorted(it.worn_at for it in doc.worn) == [0, 10, 11]     # is back
+    assert len(doc.changes()) == 1
+    done = S.save(doc)[0]
+    assert [(it.key, it.worn_at) for it in done.worn] == [
+        (Y.SWORD, 0), (Y.RING, 10), (Y.RING, 11)]
+    with pytest.raises(S.SaveProblem):
+        made(folder, BAG, GEAR).wear("bag/1", 3)
+
+
+def test_taking_off_goes_to_the_first_free_slot(folder):
+    doc = made(folder, BAG, GEAR)
+    sword = doc.worn[0].id
+    was = state(doc)
+    doc.take_off(sword)
+    assert doc.slot_of(sword) == 6 and doc.item(sword).note
+    mine = doc.bag[0].id
+    doc.wear(mine)                          # into the empty slot
+    assert doc.slot_of(sword) == 6
+    doc.undo(f"{sword}|{S.TAKEN_OFF}")      # it can't be with the other
+    assert state(doc) == was and not doc.changes()
+    doc.take_off(sword)
+    assert [it.id for it in S.save(doc)[0].worn] == ["worn/0"]
+
+
+def test_what_was_taken_off_can_be_put_on_again(folder):
+    doc = made(folder, BAG, GEAR)
+    was = state(doc)
+    doc.wear(doc.bag[0].id)
+    old = next(it.id for it in doc.bag if it.id.startswith("worn/"))
+    assert doc.wear_slots(old) == (0,)
+    doc.wear(old)
+    assert state(doc) == was and not doc.changes()
+
+
+def test_what_took_the_slot_makes_way(folder):
+    doc = made(folder, BAG, GEAR[1:])
+    sword = doc.bag[0].id
+    doc.wear(sword)
+    new = doc.add(Y.BRICK)
+    doc.take_off(doc.worn[0].id)
+    assert (doc.slot_of(new), doc.slot_of("worn/0")) == (0, 6)
+    doc.undo(f"{sword}|{S.PUT_ON}")
+    assert (doc.slot_of(sword), doc.slot_of(new)) == (0, 7)
+    S.save(doc)
+
+
+def test_nothing_changes_when_there_is_no_way(folder):
+    full = [Y.item(Y.GEM, 100 + i, 1, i) for i in range(1, 50)]
+    doc = made(folder, [BAG[0], *full], GEAR[1:])
+    with pytest.raises(S.SaveProblem):
+        doc.take_off("worn/0")
+    doc.wear("bag/0")
+    doc.take_off("worn/0")                  # there is a slot now
+    was = doc.changes_now()
+    with pytest.raises(S.SaveProblem, match="Old Ring"):
+        doc.undo(f"bag/0|{S.PUT_ON}")
+    assert doc.changes_now() == was
+
+
+@pytest.mark.parametrize(("key", "why"), [
+    (Y.HELM, "size"), (Y.OATS, "no slot"), (Y.DAGGER, "more than one"),
+    (STRAY, "item list"), (Y.DLC, "isn't installed")])
+def test_what_cannot_be_put_on(folder, key, why):
+    doc = made(folder, [Y.item(key, 21)])
+    assert why in doc.why_not_wear("bag/0")
+    assert doc.wear_slots("bag/0") == ()
+    with pytest.raises(S.SaveProblem):
+        doc.wear("bag/0")
+
+
+def test_what_cannot_be_put_on_because_of_the_save(folder):
+    doc = made(folder, [Y.item(Y.SWORD, 21), Y.item(Y.SWORD, 21, 1, 1),
+                        Y.item(Y.SHIELD, 22, 1, 2)],
+               [worn(Y.DAGGER, 23, 0)], chest=[Y.item(Y.RING, 24)])
+    assert "apart" in doc.why_not_wear("bag/0")
+    assert "Worn Dagger" in doc.why_not_wear("bag/2")
+    assert doc.why_not_wear("store/0") and doc.why_not_wear("worn/0")
+    new = doc.add(Y.BRICK)
+    assert "new" in doc.why_not_wear(new)
+    doc.take_off("worn/0")
+    assert not doc.why_not_wear("bag/2")
+    # what isn't known stays on, but can be taken out
+    doc = made(folder, BAG, [worn(STRAY, 11, 0), GEAR[1]])
+    assert "item list" in doc.why_not_take_off("worn/0")
+    assert f"Item {STRAY}" in doc.why_not_wear("bag/0")
+    doc.remove("worn/0")
+    doc.wear("bag/0")
+    doc.undo(f"worn/0|{S.REMOVED}")
+    assert [it.id for it in doc.worn] == ["worn/0", "worn/1"]
+
+
+def test_what_is_put_on_can_be_taken_out(folder):
+    doc = made(folder, BAG, GEAR)
+    doc.wear("bag/0")
+    doc.remove("bag/0")                     # the old one is worn again
+    assert [it.id for it in doc.worn] == ["worn/0", "worn/1"]
+    doc.undo(f"bag/0|{S.REMOVED}")
+    doc.wear("bag/0")
+    doc.remove("worn/0")
+    done = S.save(doc)[0]
+    assert (sorted(by_number(done))) == [12, 21, 22, 23, 24, 25, 26]
+
+
+def test_all_of_it_comes_back(folder):
+    doc = made(folder, BAG, GEAR)
+    doc.wear("bag/0")
+    doc.take_off("worn/1")
+    doc.remove("bag/2")
+    was, texts = state(doc), [c.text for c in doc.changes()]
+    twin = doc.twin()
+    assert state(twin) == was
+    before = doc.discard()
+    assert not doc.changes() and len(doc.bag) == 6
+    doc.bring_back(before)
+    assert state(doc) == was and [c.text for c in doc.changes()] == texts
+
+
+def test_the_bag_keeps_what_was_taken_off(folder):
+    doc = made(folder, BAG, GEAR)
+    doc.set_bag_size(60)
+    full = {n for n in range(50)}
+    doc._taken |= full
+    doc.take_off("worn/0")
+    assert doc.slot_of("worn/0") == 50
+    with pytest.raises(S.SaveProblem, match="Sydmon Sword"):
+        doc.set_bag_size(doc.bag_size)
+
+
+def test_a_list_out_of_order_gets_the_new_one_at_its_end(folder):
+    doc = made(folder, [Y.item(Y.SHIELD, 25, 1, 4)],
+               [worn(Y.RING, 12, 10), worn(Y.SWORD, 11, 0)])
+    doc.wear("bag/0")
+    assert [it.worn_at for it in S.save(doc)[0].worn] == [10, 0, 1]
+    doc = made(folder, [Y.item(Y.SHIELD, 25, 1, 4)], GEAR)
+    doc.wear("bag/0")
+    assert [it.worn_at for it in S.save(doc)[0].worn] == [0, 1, 10]
+
+
+def test_the_stack_of_arrows_and_the_storage_do_not_come_back(folder):
+    doc = made(folder, BAG, chest=[Y.item(Y.HIDE, 34, 9, 0)])
+    doc.remove("store/0")
+    doc.move("bag/3")
+    assert doc.slot_of("bag/3") == 0
+    doc.undo(f"store/0|{S.REMOVED}")        # the other one makes way
+    assert (doc.slot_of("store/0"), doc.slot_of("bag/3")) == (0, 1)
+    S.save(doc)
+
+
+# ── gear among the special goods and the key items ─────────────────────
+
+
+@pytest.fixture
+def story(monkeypatch):
+    """Gear of the story, which the game keeps among the key items."""
+    monkeypatch.setitem(Y.FakeCatalog.records, STORY, Y._record(
+        "Sword of the Wolf", stack=1, bag=5, gear=Y.BLADE, tribes=(Y.HIS,)))
+    monkeypatch.setitem(Y.FakeCatalog.records, GIFT, Y._record(
+        "Balgran Shield", stack=1, bag=4, gear=Y.GUARD))
+    monkeypatch.setitem(Y.FakeCatalog.records, MITT, Y._record(
+        "Ordinary Gloves", stack=1, bag=14, gear=Y.HAT))
+    return Y.FakeCatalog()
+
+
+STORY, GIFT, MITT = 9101, 9102, 9103
+
+
+def test_story_gear_goes_to_the_key_items_and_back(folder, story):
+    keys = [Y.item(Y.QUEST, 31, 1, 0), Y.item(Y.QUEST, 32, 1, 2)]
+    doc = made(folder, BAG, [worn(STORY, 11, 0), worn(MITT, 12, 3)],
+               key=keys, goods=[Y.item(GIFT, 33, 1, 0)], catalog=story)
+    assert "bag" in doc.why_not_take_off("worn/1")
+    mine = doc.bag[0].id
+    doc.wear(mine)
+    assert [(it.id, doc.slot_of(it.id)) for it in doc.key_items] == [
+        ("key/0", 0), ("worn/0", 1), ("key/1", 2)]
+    assert doc.item("worn/0").only_shown and doc.bag_used == len(BAG) - 1
+    doc.wear("special/0")
+    assert not doc.special and doc.wearing(1).id == "special/0"
+    assert not doc.wearing(1).only_shown
+    done = S.save(doc)[0]
+    assert [(it.key, it.worn_at) for it in done.worn] == [
+        (Y.SWORD, 0), (GIFT, 1), (MITT, 3)]
+    assert [it.key for it in done.key_items] == [Y.QUEST, STORY, Y.QUEST]
+    assert not done.special and len(done.bag) == len(BAG) - 1
+    # and the other way round
+    done.wear("key/1")
+    done.take_off("worn/1")
+    assert done.place_of("worn/0") == (0, 2)
+    assert done.place_of("worn/1") == (0, K.SPECIAL_GOODS)
+    assert done.in_slot(0, K.SPECIAL_GOODS) == "worn/1"
+    again = S.save(done)[0]
+    assert [it.key for it in again.key_items] == [Y.QUEST, Y.QUEST]
+    assert by_number(again).keys() == by_number(doc).keys()
+    assert [it.key for it in again.special] == [GIFT]
+
+
+def test_story_gear_does_not_move_with_the_quests(folder, story):
+    doc = made(folder, BAG, [worn(STORY, 11, 0)], key=[
+        Y.item(Y.QUEST, 31, 1, 0)], goods=[Y.item(GIFT, 33)], catalog=story)
+    doc._edits[f"{N.KNOW}5", N.ON] = 1      # that has nothing to do with it
+    assert not doc.why_not_take_off("worn/0")
+    doc._edits[f"{N.OPEN}5", N.ON] = 1
+    assert "quests" in doc.why_not_take_off("worn/0")
+    assert "Sword of the Wolf" in doc.why_not_wear("bag/0")
+    assert not doc.why_not_wear("special/0")
+    assert not doc.why_not_remove("worn/0")
+
+
+def test_what_is_asked_first(folder, story):
+    doc = made(folder, [Y.item(Y.OATS, 21), Y.item(Y.PEARL_HAT, 22, 1, 1),
+                        Y.item(STRAY, 23, 1, 2)],
+               [worn(STORY, 11, 0)], key=[Y.item(Y.QUEST, 31)], catalog=story)
+    assert [doc.asks_first(c) for c in (
+        "bag/0", "bag/1", "bag/2", "worn/0", "key/0")] == [
+        False, True, False, True, True]
+
+
+# ── what a review found ────────────────────────────────────────────────
+
+
+def test_two_pieces_never_share_a_slot(folder):
+    def doc():
+        return made(folder, BAG, [worn(Y.DAGGER, 11, 0)])
+    d = doc()
+    d.take_off("worn/0")
+    d.wear("bag/4")
+    for back in (lambda: d.undo(f"worn/0|{S.TAKEN_OFF}"),
+                 lambda: d.wear("worn/0")):
+        was = d.changes_now()
+        with pytest.raises(S.SaveProblem, match="Worn Dagger"):
+            back()
+        assert d.changes_now() == was
+    d = doc()
+    d.remove("worn/0")
+    d.wear("bag/4")
+    with pytest.raises(S.SaveProblem, match="Worn Dagger"):
+        d.undo(f"worn/0|{S.REMOVED}")
+    d = doc()
+    d.wear("bag/0")
+    d.wear("bag/4")
+    for back in (lambda: d.undo(f"bag/0|{S.PUT_ON}"),
+                 lambda: d.take_off("bag/0"), lambda: d.remove("bag/0")):
+        with pytest.raises(S.SaveProblem, match="Worn Dagger"):
+            back()
+    d.undo(f"bag/4|{S.PUT_ON}")
+    d.undo(f"bag/0|{S.PUT_ON}")
+    assert not d.changes()
+
+
+def test_a_stack_does_not_come_back_beside_another(folder):
+    I.offers(CATALOG)
+    doc = made(folder, BAG, [], [quick(5, Y.OATS, 23)])
+    doc.remove("bag/2")
+    new = doc.add(Y.OATS, 7)                # its quick slot is emptied
+    with pytest.raises(S.SaveProblem, match="Oats"):
+        doc.undo(f"bag/2|{S.REMOVED}")
+    doc.undo(f"{new}|{S.ADDED}")
+    doc.undo(f"bag/2|{S.REMOVED}")
+    assert not doc.changes()
+    with pytest.raises(S.SaveProblem, match="stack"):
+        made(folder, [], [], [quick(5, Y.OATS, 23)]).add(Y.OATS, 7)
+
+
+def test_a_moved_stack_does_not_come_back_beside_another(folder):
+    doc = made(folder, [Y.item(Y.OATS, 23, 40, 2)],
+               chest=[Y.item(Y.HIDE, 34, 9, 6)])
+    doc.move("bag/0")
+    new = doc.add(Y.OATS, 7)
+    with pytest.raises(S.SaveProblem, match="Oats"):
+        doc.undo(f"bag/0|{S.MOVED}")
+    doc.undo(f"{new}|{S.ADDED}")
+    doc.undo(f"bag/0|{S.MOVED}")
+    assert not doc.changes()
+
+
+def test_the_slot_of_what_comes_back_is_free_for_the_other(folder):
+    fill = [Y.item(STRAY, 100 + i, 1, i) for i in range(1, 49)]
+    doc = made(folder, [Y.item(Y.SWORD, 21, 1, 0), *fill],
+               [worn(Y.SWORD, 11, 0), worn(Y.SHIELD, 12, 1)])
+    doc.take_off("worn/0")                  # to the last free slot
+    doc.wear("bag/0")
+    doc.take_off("worn/1")                  # to the slot of that
+    assert doc.bag_used == doc.bag_size
+    doc.undo(f"worn/0|{S.TAKEN_OFF}")
+    assert doc.wearing(0).id == "worn/0"
+    assert sorted(doc.slot_of(it.id) for it in doc.bag) == list(range(50))
+
+
+def test_nothing_is_removed_without_the_items_of_the_game(folder):
+    doc = made(folder, BAG, GEAR, key=[Y.item(Y.QUEST, 31)], catalog=None)
+    for card in ("bag/0", "worn/0", "key/0"):
+        assert "game folder" in doc.why_not_remove(card)
+        with pytest.raises(S.SaveProblem):
+            doc.remove(card)
+    assert doc.asks_first("key/0")
+
+
+def test_what_the_save_has_is_told_apart_from_the_changes(folder):
+    doc = made(folder, BAG, key=[Y.item(Y.QUEST, 31, 2, 0)])
+    doc.remove("bag/2")
+    doc.remove("key/0")
+    now, before = doc._bag_for_quests(), doc._bag_for_quests(True)
+    assert (now.count[Y.OATS], before.count[Y.OATS]) == (0, 40)
+    assert (now.count[Y.QUEST], before.count[Y.QUEST]) == (0, 2)
+    assert now.quest_room == before.quest_room + 1
+
+
+def test_an_empty_place_among_the_worn_gear_is_no_slot(folder):
+    nothing = "EquipSlotElementSaveData", {
+        "_item": ("ItemSaveData", {"_itemNo": (1 << 64) - 1})}
+    doc = made(folder, BAG, [nothing, *GEAR[1:]])
+    doc.wear("bag/0")
+    assert [it.worn_at for it in S.save(doc)[0].worn] == [0, 10]
+
+
+# ── the player's own saves ─────────────────────────────────────────────
+
+
+def test_every_slot_of_a_real_save(cat, slot):  # noqa: F811
+    doc = S.open_save(slot, cat)
+    assert doc.leftovers == ()
+    for it in doc.worn:                     # what is worn fits where it is
+        got = G.fit(cat, it.key)
+        assert it.worn_at in got.slots or got.why, it.title
+    can = [[it for it in part if doc.wear_slots(it.id)]
+           for part in (doc.bag, doc.key_items, doc.special)]
+    for it in (it for part in can for it in part[:4]):
+        for at in doc.wear_slots(it.id):
+            doc.wear(it.id, at)
+    for it in doc.worn[:2]:
+        if not doc.why_not_take_off(it.id):
+            doc.take_off(it.id)
+    for part in (doc.bag, doc.key_items, doc.special, doc.storage):
+        for it in part[:2]:
+            doc.remove(it.id)
+    assert K.PLACES and doc.changes()
+    done = S.save(doc)[0]
+    was, now = by_number(doc), by_number(done)
+    assert len(stored(done)) == len(stored(doc)) - len(doc._gone)
+    assert now.keys() <= was.keys()
+    assert state(done)[0] == state(doc)[0]
+    assert sorted(state(done)[1]) == sorted(state(doc)[1])
