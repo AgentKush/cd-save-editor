@@ -63,8 +63,12 @@ is told, and loses only those two. Where the save has that very research
 going on, the place is left as the game leaves it when the result is
 collected, or the research could wait for its quest for good.
 
-The skills of the DLC stay as they are: no save was seen with one of them, so
-nothing shows how the game keeps them.
+The DLC has one more skill for each character. The tables have it as a skill
+that is given, with what comes along, like others of the game's own; and late
+saves keep over 200 other pieces of the DLC's knowledge in the same two lists,
+the given ones with the same 25. So it is written like those, but only where
+the DLC's things may be changed at all (``dlc_gate``). No save was seen with
+one of these skills yet.
 
 All else is left as it is too, and :meth:`Skills.why_not` says why.
 
@@ -896,9 +900,11 @@ class Skills:
     cards in it are read and changed here."""
 
     def __init__(self, body: F.Body, book: SkillBook,
-                 edits: dict[tuple[str, str], int]):
+                 edits: dict[tuple[str, str], int], dlc_why: str = ""):
         self.book = book
         self._edits = edits
+        #: why what comes with the DLC can't be changed, or ""
+        self.dlc_why = dlc_why
         self._was = _State()
         #: the save says how skills learned without Abyss Links are kept
         self._can_come = _check_types(body, _CAME_SCHEMA)
@@ -1031,6 +1037,10 @@ class Skills:
                 for k in ([key] if key in self.book.nodes
                           else self.book.taught(key))
                 if owner is None or self.book.nodes[k][1].owner == owner}
+
+    def uses_dlc(self) -> bool:
+        """Whether a change needs the DLC."""
+        return any(self.book.nodes[k][0].dlc for k in self.changed())
 
     def shut(self, owner: int) -> str:
         """Why none of a character's skills can be changed, or ""."""
@@ -1222,8 +1232,9 @@ class Skills:
         k = self.book.knows[know]
         if self.note:
             return self.note
-        if node.dlc:
-            return tr("save.map.skill_of_dlc", dlc=dlc_name(DLC_1))
+        if node.dlc and self.dlc_why:
+            return tr("save.map.skill_of_dlc", dlc=dlc_name(DLC_1),
+                      why=self.dlc_why)
         if tree.owner in self._shut:
             return self.shut(tree.owner)
         if node.kind == UNSEEN or k.owner != tree.owner:
@@ -1498,7 +1509,7 @@ class Skills:
         n = self.level(know) + 1
         needs = {x for x, at in self.book.knows[know].at(n).needs
                  if self.level(x) < at}
-        kind = "dlc" if self.book.nodes[know][0].dlc else \
+        kind = "dlc" if self.dlc_why and self.book.nodes[know][0].dlc else \
             "other" if self.lock(know) else \
             "story" if know in self._waiting and n == 1 else \
             "research" if needs & self.book.research.keys() else \
@@ -1792,7 +1803,7 @@ class Skills:
                 != (list(want.known.items()), list(want.paid.items()),
                     want.points, list(want.follow.items())):
             return False
-        again = Skills(body, self.book, {})
+        again = Skills(body, self.book, {}, self.dlc_why)
         return not again.note and again._shut == self._shut \
             and self._floor.keys() == again._floor.keys() \
             and not self._new_unmet(got) and not self._lost_links(got)

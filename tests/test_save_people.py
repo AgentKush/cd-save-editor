@@ -344,9 +344,73 @@ def test_only_out_in_the_world(make):
 
 
 def test_whoever_wasnt_met(make):
+    """Everybody can get a Trust, and is known then."""
+    doc = make()
+    e, was = doc.people, doc._body.to_bytes()
+    # nothing holds Emil; a quest waits for Doris; Lena has no entry
+    for who in (P.EMIL, P.DORIS, -P.LENA):
+        [card] = e.cards(who)
+        assert not e.is_known(who) and not e.trust(card).why
+        e.set(card, 50)
+        assert e.is_known(who) and e.is_marked(who) == (who == P.EMIL)
+        assert e.is_trusted(who) == (who != P.EMIL)
+    assert "A quest needs you" in e.rule(P.DORIS).warn
+    done, _b = S.save(doc)
+    assert P.EMIL in done.people._known and P.DORIS not in done.people._known
+    for who in (P.EMIL, P.DORIS, -P.LENA):
+        assert done.people.is_known(who)
+        [card] = done.people.cards(who)
+        t = done.people.trust(card)
+        assert t.recorded and t.value == 50 and not t.why
+    # and nobody is left known when it is taken back, whichever way
+    for c in list(doc.changes()):
+        if c.card.startswith(W.CARD + "c"):
+            doc.undo(c.id)
+    assert not doc.changes()
+    e.set(one(P.EMIL), 50)
+    e.set(one(P.EMIL), 0)
+    assert not doc._edits and S._edited_body(doc, doc._edits, [])[0] == was
+
+
+def test_a_trust_doesnt_mark_who_is_only_marked_alone(make):
     e = make().people
+    change(e, P.EMIL, kind=J.PAPER)
+    e.set(one(P.EMIL), 50)
+    assert e.is_trusted(P.EMIL) and not e.is_marked(P.EMIL)
+    e.mark(P.EMIL)                          # still possible, and stays
+    e.set(one(P.EMIL), 0)
+    assert e.is_marked(P.EMIL)
+
+
+def test_a_trust_with_what_the_save_cant_say(make, gate):
+    e = make().people
+    e.book.knowledge = None
     assert "don't know them" in e.trust(one(P.EMIL)).why
-    assert "more than one" in e.trust(e.cards(P.ILSE)[0]).why
+    gate["dlc"] = SHUT_DLC
+    assert make().people.trust(one(P.GERDA)).why == "Not here."
+
+
+def test_who_is_two_characters_gets_both(make):
+    doc = make()
+    e, was = doc.people, doc._body.to_bytes()
+    [card] = e.cards(P.ILSE)
+    assert e.twins(card) == [one(P.C[P.ILSE] + 1)]
+    assert not e.trust(card).why
+    e.set(card, 60)
+    [line] = doc.changes()
+    assert line.text == "Trust with Ilse: 0 \u2192 60"
+    need = T.Need(T.TRUST, key=P.C[P.ILSE] + 1, low=50, high=100)
+    assert e.holds(need)
+    done, _b = S.save(doc)
+    listed = stores(body(done.slot))[0]
+    assert [listed[P.C[P.ILSE] + i] for i in (0, 1)] == [60, 60]
+    # from now on the save has both, and each can be set
+    assert len(done.people.cards(P.ILSE)) == 2
+    assert done.people.twins(card) == []
+    doc.undo(line.id)
+    assert S._edited_body(doc, doc._edits, [])[0] == was
+    # one that the save has is changed alone, as before
+    assert all(e.twins(c) == [] for c in e.cards(P.HANS))
 
 
 @pytest.mark.parametrize("types", [
@@ -503,8 +567,6 @@ def test_who_has_a_trust_already_keeps_it(make):
 def test_met_and_trusted_at_once(make):
     doc = make()
     e = doc.people
-    with pytest.raises(BadValue, match="or mark them as met"):
-        e.set(one(P.EMIL), 50)
     e.mark(P.EMIL)
     e.set(one(P.EMIL), 50)
     done, _b = S.save(doc)
@@ -513,7 +575,6 @@ def test_met_and_trusted_at_once(make):
 
 
 @pytest.mark.parametrize(("how", "who", "why"), [
-    ({}, P.DORIS, "A quest needs you"),
     ({"missions": {P.SEEK: 2}}, P.DORIS, "going on waits for you"), ({}, -P.LENA, "no entry for them"),
     ({"missions": {P.FEAST: 2}}, P.EMIL, "challenge that is going on"),
     ({"leave_out": ("QuestSaveData",)}, P.EMIL, "couldn't read enough")])
@@ -549,13 +610,83 @@ def change(e: W.PeopleEdits, who: int, **more) -> None:
     of[who] = replace(of[who], **more)
 
 
+def test_a_trust_stays_when_another_part_adds_the_entry(make):
+    """The Journal can add somebody who only got a Trust here."""
+    doc = make()
+    e = doc.people
+    e.set(one(P.DORIS), 50)
+    j = doc.open_journal()
+    e._adds = lambda k: int(k == P.DORIS)
+    assert e.has_met(P.DORIS) and not e.trust(one(P.DORIS)).why
+    done, _b = S.save(doc)
+    assert done.people.trust(one(P.DORIS)).value == 50
+    assert j is doc.journal
+
+
+def test_a_mark_that_is_taken_back_leaves_the_trust_from_before(make):
+    doc = make()
+    e = doc.people
+    e.set(one(P.DORIS), 50)
+    e.mark(P.DORIS)
+    e.unmark(P.DORIS)
+    assert doc._edits == {(one(P.DORIS), W.TRUST): 50}
+    # one that came after an ordinary mark goes with it
+    e.mark(P.EMIL)
+    e.set(one(P.EMIL), 50)
+    e.unmark(P.EMIL)
+    assert doc._edits == {(one(P.DORIS), W.TRUST): 50}
+
+
+@pytest.mark.parametrize("value", [50, 100])
+def test_everybody_after_one_whose_quest_is_done_now(make, value):
+    doc = make()
+    e = doc.people
+    e.set(one(P.DORIS), value)
+    e._planned = lambda k, was: 5 if k == P.SEEK else was
+    got = e.set_all(W.HIGH, unmet=True)
+    assert e.is_marked(P.DORIS) and (got.marked, got.trusted) == (3, 1)
+    assert got.changed == sum(e.trust(c).changed for c, n in dict.fromkeys(
+        at for at in doc._edits if at[1] == W.TRUST_ALL))
+    e.undo(W.ALL_TRUST)
+    assert doc._edits == {(one(P.DORIS), W.TRUST): value}
+
+
+def test_no_trust_for_everybody_makes_nobody_known(make):
+    doc = make()
+    e, was = doc.people, doc._body.to_bytes()
+    e.set(one(P.DORIS), 60)
+    e.set_all(W.LOW)
+    assert not e.is_known(P.DORIS) and not e.trust(one(P.DORIS)).changed
+    e.undo(W.ALL_TRUST)
+    assert e.is_known(P.DORIS)              # as it was before that
+    e.undo(one(P.DORIS))
+    assert S._edited_body(doc, doc._edits, [])[0] == was
+
+
+def test_who_was_marked_without_a_warning_goes_with_the_quest(make):
+    """Doris was fine while her quest counted as finished."""
+    doc = make()
+    e = doc.people
+    step = {P.SEEK: 5}
+    e._planned = lambda k, was: step.get(k, was)
+    e.mark_everybody()
+    assert e.is_marked(P.DORIS)
+    step.clear()
+    assert e.settle() == 1 and not e.is_marked(P.DORIS)
+    assert e.is_marked(P.EMIL)
+    e.mark(P.DORIS)                         # by hand, and with the warning
+    assert e.settle() == 0 and e.is_marked(P.DORIS)
+    done, _b = S.save(doc)
+    assert P.DORIS in {k for k, *_ in entries(body(done.slot))}
+
+
 def test_a_quest_that_is_finished_holds_nobody(make):
     """It has seen what it waited for, and the Journal goes by that too."""
     assert make(missions={P.SEEK: 5}).people.rule(P.DORIS) == R.Early()
 
 
 @pytest.mark.parametrize(("kind", "why"), [
-    (J.ASKED, "miss that"), (J.HIDDEN, "never shows them"),
+    (J.ASKED, "miss that"),
     (J.SKILL, "Skills part")])
 def test_kinds_that_stay_out(make, kind, why):
     e = make().people
@@ -565,13 +696,15 @@ def test_kinds_that_stay_out(make, kind, why):
 
 
 @pytest.mark.parametrize(("kind", "warn"), [
-    (J.PAPER, "reading a paper"), (J.REMATCH, "rematch with them")])
+    (J.PAPER, "reading a paper"), (J.HIDDEN, "never shows them"),
+    (J.QUEST, "part of the quest may be over"), (J.REMATCH, "rematch with them")])
 def test_some_are_only_marked_alone(make, kind, warn):
     doc = make()
     e = doc.people
     change(e, P.EMIL, kind=kind)
     keys, left = e.to_mark()
-    assert keys == [P.GERDA] and [n for n, _why, alone in left if alone] == [1]
+    assert keys == [P.GERDA] and [n for n, _why, alone in left if alone] \
+        == ([2] if kind == J.QUEST else [1, 1])     # with Doris
     r = e.rule(P.EMIL)
     assert r.alone and not r.why and warn in r.warn
     e.mark_everybody()
@@ -589,13 +722,13 @@ def test_things_for_the_house_hold_nobody(make):
 
 
 def test_whom_every_game_starts_with(make):
-    """Known without a row in the save, but no Trust is made up."""
+    """Known without a row in the save, and a Trust can be set."""
     doc = make(known={k: v for k, v in P.KNOWN.items() if k != P.CARLA})
     change(doc.people, P.CARLA, kind=J.DEFAULT, default=True)
     e = W.PeopleEdits(doc._body, doc.people.book, {}, OPEN_DLC)
     assert e.is_known(P.CARLA) and e.level(P.CARLA) == 1
     assert P.CARLA not in e.to_mark()[0]
-    assert "keeps no Trust" in e.trust(one(P.CARLA)).why
+    assert not e.trust(one(P.CARLA)).why
 
 
 def test_at_the_level_of_the_entry(make):
@@ -617,7 +750,7 @@ def test_everybody_at_once_is_one_change(make):
     keys, left = e.to_mark()
     assert set(keys) == {P.EMIL, P.GERDA}
     assert sorted(left) == [
-        (1, "a quest needs you to get to know them", False),
+        (1, "a quest needs you to get to know them", True),
         (1, "the game has no entry for them, only their Trust", False)]
     assert "a quest needs" in str(left) and "only their Trust" in str(left)
     assert e.side_effects(keys) == [
@@ -664,8 +797,7 @@ def test_the_most_trust_with_everybody(make):
     assert one(P.BRAM) not in to            # has it already
     # who can't be changed stays, and Save Editor says why
     assert {why for _n, why in got.left} == {
-        "pets and mounts", "in a quest that isn't finished",
-        "who need something done in the game first"}
+        "pets and mounts", "in a quest that isn't finished"}
     assert got.held == 2 and not got.full and got.changed == len(to)
     [line] = doc.changes()
     assert (line.card, line.text) == (
@@ -728,7 +860,9 @@ def test_the_most_trust_with_those_that_werent_met(make, gate):
     e, was = doc.people, doc._body.to_bytes()
     got = e.set_all(W.HIGH, unmet=True)
     assert got.marked == 2 and e.is_marked(P.EMIL) and e.is_marked(P.GERDA)
-    assert not e.is_known(P.DORIS)          # a quest waits for her
+    # a quest waits for Doris and Lena has no entry: only their Trust
+    assert got.trusted == 2 and e.is_trusted(P.DORIS)
+    assert e.is_trusted(-P.LENA) and not e.is_marked(P.DORIS)
     assert e.trust(one(P.EMIL)).value == 100 and e.uses_dlc()
     [line] = doc.changes()
     assert line.text.endswith("people: 99 or 100; 2 marked as met")
@@ -879,8 +1013,18 @@ def test_all_trust_of_a_real_save(
         else:
             assert t.value == max(t.original, 99 if t.given is False
                                   or t.top == 99 else 100)
-    assert {p.key for p in e.people()} - known == set(
-        e._marked(doc._edits)) and len(e._marked(doc._edits)) == got.marked
+    new = {p.key for p in e.people()} - known
+    marked = set(e._marked(doc._edits))
+    assert marked <= new and len(marked) == got.marked
+    assert len(new - marked) == got.trusted
+    if value == W.HIGH and unmet and dlc.open:
+        # nobody is left out but for a quest that needs the Trust itself
+        everyone = [t for p in e.people(True) for t in map(
+            e.trust, e.cards(p.key)) if t.character.trust]
+        assert not [t.name for t in everyone if not t.why
+                    and t.value < W.SAFE]
+        assert not [t.name for t in everyone if t.why
+                    and not t.character.waits]
     done, _backup = S.save(doc)
     new = {p[:-1] for p in e.write(F.parse(before.to_bytes()), doc._edits)
            if p[-1] == F.NEW}

@@ -194,7 +194,7 @@ def test_everybody_when_asked_for(make):
     assert frames(v)["right: Rivals (2)"] == ["Carla", "Emil"]
     v.show_person(P.EMIL)
     assert v.canvas.scene.middle.unmet and "Not met yet" in panel(v)
-    assert not v._boxes[0].more.isEnabled()
+    assert v._boxes[0].more.isEnabled()
     click(v.everybody)                      # and he is gone again
     assert v._who != P.EMIL and "Emil" not in everything_said(v)
     assert P.EMIL not in v._back
@@ -399,9 +399,20 @@ def test_the_keyboard_stays_with_the_people(make):
 def test_who_cant_be_marked_says_why(make):
     v = make()._people
     click(v.everybody)
-    for who, why in ((P.DORIS, "A quest needs you"), (-P.LENA, "no entry")):
-        v.show_person(who)
-        assert v._met.button.isHidden() and why in panel(v)
+    v.show_person(-P.LENA)
+    assert v._met.button.isHidden() and "no entry" in panel(v)
+    v._boxes[0]._set(50)
+    assert v._met.title.text() == "Marked as met"
+    assert v._met.about.text() == "Not saved yet."
+    v.show_person(P.DORIS)
+    assert not v._met.button.isHidden() and "A quest needs you" in panel(v)
+    # nothing beside the warning says that quests stay as they are
+    assert "Quests and Trust stay" not in v._met.about.text()
+    v._boxes[0]._set(50)
+    assert v._met.title.text() == "Not met yet"     # it isn't marked
+    assert "A quest needs you" in v._met.about.text()
+    v.show_person(P.EMIL)
+    assert "Quests and Trust stay" in v._met.about.text()
     v.show_person(P.ANNA)
     assert v._met is None
 
@@ -415,7 +426,7 @@ def test_who_is_only_marked_alone(make, monkeypatch):
     said = say_yes(v, monkeypatch)
     click(v.meet_all)
     assert "Mark 1 person as met?" in said[0]
-    assert "You can still mark 1 more by picking them." in said[0]
+    assert "You can still mark 2 more by picking them." in said[0]
     assert "pick one to see why, or to mark them alone." in p._said.text()
     click(v.everybody)
     assert not v.meet_all.isEnabled()
@@ -439,7 +450,8 @@ def test_marking_everybody(make, monkeypatch):
     (c,) = p._doc.changes()
     assert c.text == "Marked as met: 2 people"
     assert "2 people are marked as met." in p._said.text()
-    assert p._said.text().endswith("2 stay unknown: pick one to see why.")
+    assert p._said.text().endswith(
+        "2 stay unknown: pick one to see why, or to mark them alone.")
     assert {"Emil", "Gerda"} <= set(rows(v)) and not v.meet_all.isEnabled()
     assert "Doris" not in everything_said(v)
     p._go_to(c.card)                        # the line leads to the list

@@ -709,7 +709,9 @@ class OpenSave:
         book = T.load_book(catalog)
         #: The skills, None when the game's tables couldn't be read. Their
         #: changes are in ``_edits`` too.
-        self.skills = T.Skills(body, book, self._edits) \
+        self.skills = T.Skills(
+            body, book, self._edits, self.dlc_access().why if any(
+                n.dlc for t in book.trees for n in t.nodes) else "") \
             if book is not None else None
         #: The world map, None before :meth:`open_map` and when the game's
         #: files couldn't be read. Its changes are in ``_edits`` too.
@@ -3000,6 +3002,9 @@ def save(doc: OpenSave) -> tuple[OpenSave, Backup]:
     if doc._bag_uses_dlc() \
             and not (dlc := doc.dlc_access(*I.DLC_TABLES)).open:
         raise SaveProblem(tr("save.save.save_bag_uses_dlc", why=dlc.why))
+    if doc.skills is not None and doc.skills.uses_dlc() \
+            and not (dlc := doc.dlc_access()).open:
+        raise SaveProblem(tr("save.save.save_skills_use_dlc", why=dlc.why))
     if doc.map is not None and doc.map.uses_dlc() \
             and not (dlc := doc.dlc_access(*W.DLC_TABLES)).open:
         raise SaveProblem(tr("save.save.save_map_uses_dlc", why=dlc.why))

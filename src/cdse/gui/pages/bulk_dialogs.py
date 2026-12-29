@@ -118,7 +118,8 @@ class TrustDialog(_Bulk):
                     tr("save.all.trust_go_on", high=M.HIGH)))
                 for c in self._ways:
                     self._col.addWidget(c)
-            if people.look_ahead(value, unmet=True).marked:
+            then = people.look_ahead(value, unmet=True)
+            if then.marked or then.trusted:
                 self._unmet = self._tick(
                     tr("save.all.trust_unmet"), False, self._show)
                 self._col.addWidget(self._unmet)
@@ -157,6 +158,8 @@ class TrustDialog(_Bulk):
             self._point(trn("save.all.trust_marked", got.marked))
             for text in self._people.side_effects(self._people.to_mark()[0]):
                 self._point(text)
+        if got.trusted:
+            self._point(trn("save.all.trust_only", got.trusted))
         if n and not most:
             self._point(tr("save.all.trust_shops"))
             self._point(tr("save.all.trust_keeps"))

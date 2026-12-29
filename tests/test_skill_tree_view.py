@@ -210,7 +210,7 @@ def test_undo_says_what_else_went(page):
 def test_why_something_cannot_be_done(page):
     p, v = page, page._skills
     pick(p, X.EXTRA)
-    assert "DLC" in v._why.text() and "Free" not in panel(p)
+    assert "comes with Charting the Unknown" in v._why.text() and "Free" not in panel(p)
     assert not v._up.isEnabled() and not v._reset.isEnabled()
     pick(p, X.KICK)
     click(v._reset)
@@ -233,8 +233,8 @@ def test_max_all_is_one_change(page):
     assert p._count.text() == "1 change"
     assert p._said.property("mm") == "label"
     assert p._said.text() == (
-        "4 skills raised as far as they go, for free. Left out: Extra. Save Editor "
-        "can't change the skills of Charting the Unknown yet.")
+        "4 skills raised as far as they go, for free. Left out: Extra. Charting "
+        "the Unknown is locked here, so its skills stay as they are.")
     assert v.canvas.looks[X.STAMINA].level == 2
     p._show_changes(True)
     line = p._lines.itemAt(0).widget()

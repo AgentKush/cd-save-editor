@@ -14,12 +14,14 @@ from pathlib import Path
 
 import pytest
 
+from cdse.engine import dlc_gate
 from cdse.engine import game_data as D
 from cdse.engine import save_editor as S
 from cdse.engine import save_file as F
 from cdse.engine import skill_tree as T
 from tests import save_editor_synthetic as Y
 from tests import skill_tree_synthetic as X
+from tests.map_synthetic import OPEN_DLC, SHUT_DLC
 
 pytestmark = pytest.mark.save_editor
 
@@ -32,6 +34,14 @@ def _places(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     monkeypatch.setattr(S, "app_data_dir", lambda: tmp_path / "cdse")
     monkeypatch.setattr(S, "game_running", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def gate(monkeypatch):
+    """The DLC gate says what the test wants."""
+    state = {"dlc": SHUT_DLC}
+    monkeypatch.setattr(dlc_gate, "access", lambda *_a, **_k: state["dlc"])
+    return state
 
 
 @pytest.fixture
@@ -207,7 +217,7 @@ def test_what_others_need_stays(make):
 
 @pytest.mark.parametrize("know, to, why", [
     (X.STORY, 0, ""),
-    (X.EXTRA, 1, "DLC"), (X.TRADE, 1, ""),
+    (X.EXTRA, 1, "Not here."), (X.TRADE, 1, ""),
     (X.SLASH, 4, "highest level"), (X.KICK, 2, "highest level"),
     (X.THROW, -1, "isn't learned yet"),
     (X.STAMINA, 2, "")])
@@ -218,6 +228,25 @@ def test_what_is_left_alone(make, know, to, why):
     else:
         doc.skills.set_level(know, to)
         assert doc.skills.level(know) == to
+
+
+def test_the_dlc_s_skills_only_with_it(make, gate):
+    gate["dlc"] = OPEN_DLC
+    doc = make()
+    doc.skills.set_level(X.SLASH, 3)
+    assert not doc.skills.uses_dlc()
+    doc.skills.set_level(X.EXTRA, 1)
+    assert doc.skills.uses_dlc()
+    # it went while the save was open
+    gate["dlc"] = SHUT_DLC
+    with pytest.raises(S.SaveProblem, match="skills use the DLC"):
+        S.save(doc)
+    doc = make()
+    s = doc.skills
+    assert "Not here." in refused(doc, X.EXTRA, 1) and X.EXTRA not in s.can_learn()
+    got = doc.skills.max_all(0)
+    assert [(x.name, x.kind) for x in got.left] == [("Extra", "dlc")]
+    assert not doc.skills.uses_dlc() and S.save(doc)
 
 
 def test_knowledge_learned_on_its_own_stays(make):
@@ -809,8 +838,8 @@ def test_max_all_of_one_character(wide):
         "8 skills raised as far as they go, for free. 1 result of research "
         "came with them. Damiane learns 1 skill "
         "too: the game teaches those to more than one character at once. "
-        "Left out: Extra. Save Editor "
-        "can't change the skills of Charting the Unknown yet.")
+        "Left out: Extra. Charting the Unknown is locked here, so its skills "
+        "stay as they are.")
     assert s.level(X.GLIDE) == 3 and s.level(X.AIM) == 0
     assert s.level(X.BLAZE) == 1                # FIRE teaches both
     lines = doc.changes()
@@ -1278,6 +1307,39 @@ def test_max_all_on_a_real_save(real):
         assert done.skills.max_all().raised == 0
         real.undo(real.changes()[0].id)
     assert written(real) == body
+
+
+def test_the_dlc_s_skills_on_a_real_save(real, cat, gate):
+    """Each character's is written like what the game gives, with the ten
+    that come along, and nothing but knowledge changes."""
+    if real.skills.note or not any(
+            n.dlc for t in real.skills.book.trees for n in t.nodes):
+        pytest.skip("an old save, or a game without the DLC")
+    gate["dlc"] = OPEN_DLC
+    doc = S.open_save(real.slot, cat)
+    s, was = doc.skills, state(doc)
+    new = [n for t in s.book.trees for n in t.nodes if n.dlc]
+    assert len(new) == 3
+    for n in new:
+        assert s.level(n.know) or n.know in s.can_learn()
+        if not s.level(n.know):
+            s.set_level(n.know, 1)
+    done, _backup = S.save(doc)
+    got = state(done)
+    assert got.paid == was.paid and got.points == was.points
+    for n in new:
+        [lv] = s.book.knows[n.know].levels
+        assert len(lv.links) == 10
+        assert got.known[n.know][0] == 1 and got.follow[n.know] == 25
+        assert all(got.known[x][0] == 1 and got.follow[x] == 20
+                   for x in lv.links)
+        assert not done.skills.lock(n.know)
+    assert {k: v for k, v in got.known.items() if k in was.known} == was.known
+    # and back again
+    for n in new:
+        done.skills.set_level(n.know, 0)
+    again, _backup = S.save(done)
+    assert state(again) == was
 
 
 def test_what_the_game_taught_comes_back_the_same(real):

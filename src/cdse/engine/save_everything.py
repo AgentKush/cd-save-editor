@@ -103,17 +103,16 @@ _KNOWING = {
 _WITH_QUESTS = "save.all.know_with_quests"
 _GIFT = "save.all.trust_gift"
 _NOT_MET = "save.all.trust_not_met"
-_NEXT = "save.all.trust_next"
 #: why a Trust can't be set yet, by what the People part says of it
 _TRUST = {
     P.IN_QUEST: "save.all.trust_in_quest",
-    P.IN_GAME: "save.all.trust_talk",
+    P.IN_GAME: "save.people.two_values",
     P.OWNED: "save.all.trust_pets"}
 _LEARN = {
     "story": "save.all.learn_story",
     "research": "save.all.learn_research",
     "needs": "save.all.learn_needs",
-    "dlc": "save.all.learn_dlc",
+    "dlc": "save.all.know_dlc",
     "other": "save.all.learn_other"}
 
 
@@ -361,11 +360,9 @@ def _trust(doc: OpenSave) -> _Count:
         if t.value == P.SAFE and t.given is False:
             return tr(_GIFT, safe=P.SAFE)
         key = p.person_of(t.card)
-        if t.why and not t.recorded and (key is None or not p.is_known(key)):
+        if t.why and not t.recorded and p.why_kind(t) == P.IN_GAME and (
+                key is None or not p.is_known(key)):
             return tr(_NOT_MET)
-        if t.why and not t.recorded and not p.is_marked(key) \
-                and not p.was_known(key):
-            return tr(_NEXT)                # another part adds them
         return _why_trust(p, t) if t.why else tr("save.all.trust_by_itself")
     return len(of) - len(open_), len(of), lambda: _why_left(map(why, open_))
 

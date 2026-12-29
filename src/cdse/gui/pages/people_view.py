@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import IndeterminateProgressBar, MessageBox
 
+from cdse.engine import knowledge_rule as R
 from cdse.engine import people_links as L
 from cdse.engine import people_tables as T
 from cdse.engine import save_people as M
@@ -367,11 +368,13 @@ class _MetBox(QFrame):
 
     def show_met(self) -> None:
         e, key = self.view.edits, self.key
-        marked, known = e.is_marked(key), e.is_known(key)
+        marked, known = e.is_marked(key), e.has_met(key)
+        # without an entry their Trust is all there is
+        trusted = e.is_trusted(key) and not e.has_entry(key)
         r = e.rule(key)
         why = "" if known else r.why
         self.title.setText(tr(
-            "save.people.met_marked" if marked
+            "save.people.met_marked" if marked or trusted
             else "save.people.met_known" if known
             else "save.people.met_not_yet"))
         self.button.setText(tr("save.people.unmark" if marked
@@ -383,11 +386,17 @@ class _MetBox(QFrame):
         if (why or known and not marked) and self.button.hasFocus():
             self.view.list.setFocus()
         self.button.setVisible(marked or not known and not why)
-        self.about.setText(why or (
+        if why and any((t := e.trust(c)).character.trust and not t.why
+                       for c in e.cards(key)):
+            why = tr("save.people.met_trust_anyway" if e.has_entry(key)
+                     else "save.people.met_by_trust", why=why)
+        self.about.setText(
+            tr("save.people.met_unsaved") if why and trusted else why or (
             tr("save.people.met_unsaved") if marked else
             tr("save.people.met_in_journal") if known else
             " ".join(filter(None, (
-                r.warn, tr("save.people.met_adds"),
+                r.warn, "" if r.about == R.QUEST
+                else tr("save.people.met_adds"),
                 *e.side_effects([key]))))))
         self.setAccessibleName(self.title.text())
 
@@ -972,7 +981,7 @@ class PeopleView(QWidget):
                 p.key, self._face(p.key),
                 tr("save.people.row_unmet") if not e.is_known(p.key)
                 else tr("save.people.row_unsaved")
-                if e.is_marked(p.key) else ", ".join(
+                if e.is_marked(p.key) or e.is_trusted(p.key) else ", ".join(
                     dict.fromkeys(filter(None, (what, self._where(p))))),
                 " ".join((p.title, p.place, p.region, p.shop, p.group,
                           *factions)).casefold()))
@@ -1271,8 +1280,8 @@ class PeopleView(QWidget):
         somebody else; else only its numbers change."""
         e, who = self.edits, self._who
         cards = [who] if isinstance(who, str) else e.cards(who)
-        opens = [o for c in cards for o in e.opens(
-            c, self.everybody.isChecked())]
+        opens = [o for c in cards for x in (c, *e.twins(c))
+                 for o in e.opens(x, self.everybody.isChecked())]
         state = (id(e), who, tuple(cards), tuple(
             (o.ware, o.words, o.holds) for o in opens))
         if state != self._built:

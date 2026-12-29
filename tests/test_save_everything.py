@@ -378,7 +378,8 @@ def test_a_save_that_may_log_out_counts_less(make, monkeypatch):  # noqa: F811
 
 
 def test_trust_that_a_save_wont_help(make):  # noqa: F811
-    """Only who another part adds gets a Trust after saving."""
+    """Nobody waits for the game or for a save: also not who is two
+    characters."""
     doc = make(one_book)
     p = doc.people
     p.mark(p.to_mark()[0][0])
@@ -387,7 +388,7 @@ def test_trust_that_a_save_wont_help(make):  # noqa: F811
     twice = replace(who, who=(*who.who, *who.who))
     p.book.people[who.key] = twice
     whys = {w for _n, w in E._trust(doc)[2]()}
-    assert any(w.startswith("Talk to them once") for w in whys)
+    assert not any(w.startswith("Talk to them once") for w in whys)
     assert not any(w.startswith("Save, then open") for w in whys)
 
 

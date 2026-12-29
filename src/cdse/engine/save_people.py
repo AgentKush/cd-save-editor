@@ -28,15 +28,23 @@ them late in the game)
   that aren't on that list was loaded and saved by the game as it was, so it
   is left alone, as in the Map and the Journal.
 * Ten people are known in every game from the start. The save has a row for
-  them once there is more to say. Until then no Trust is made for them.
+  them once there is more to say, and their Trust like all others.
+* People without an entry in the codex are only known by their Trust: a late
+  save has 31 of them, each kept like everybody else's.
+* A person can have two characters with a Trust. A late save has both of one,
+  with the same value, and one of three others. So where the save has none,
+  both get it.
 * The value is ``_exp``, 0 when it isn't there. ``_level`` is always 0.
 * Bond is another number, with lists of its own.
 
 WHAT IS NEVER DONE
 ------------------
 Who may be marked as met is up to ``knowledge_rule``, which the Journal goes
-by too, so the two parts say the same about everybody. No entry's level
-is raised, and none is ever taken out that was in the save.
+by too. Two kinds it keeps out can be marked here one at a time, with a
+warning (:data:`_BY_HAND`). No entry's level is raised, and none is ever taken
+out that was in the save. A Trust can be set with everybody: whoever may be
+marked without a warning is marked with it, and of the others only the Trust
+is written, so no quest that waits to learn who they are is touched.
 Only the Trust of the one person that was picked is changed, in both places.
 Bond and marriage, the counters of the day, and the marks for gifts that were
 given are left alone. The last step to 100 stays the game's own where the
@@ -83,9 +91,10 @@ MET = f"{CARD}met/"
 #: all that were marked together: one line of the list of changes
 EVERYBODY = f"{MET}everybody"
 #: the one setting of those cards. Its value says whether they were marked
-#: one by one, all together, or with everybody's Trust
+#: one by one, all together, with everybody's Trust, because their own Trust
+#: was set, or one by one after a warning
 ON = "on"
-_ALONE, _TOGETHER, _WITH_TRUST = 1, 2, 3
+_ALONE, _TOGETHER, _WITH_TRUST, _WITH_ONE, _WARNED = 1, 2, 3, 4, 5
 #: what can be set. The game has less than 0 too, for who is an enemy
 LOW, HIGH = 0, P.MOST
 #: just below the last step: that one can be earned in the game
@@ -136,6 +145,11 @@ _WHY_NOT = {
     R.REMATCH: ("save.people.met_rematch_why",
                 "save.people.met_rematch_short"),
 }
+#: Whom the rule keeps out though nothing gets stuck: its reason is what to
+#: know first here. A step of a quest that asks for somebody who is known
+#: already is over at once, and the saves have such steps (one that is going on
+#: is R.WAITED). Whom the Journal never shows nothing waits for.
+_BY_HAND = frozenset((R.QUEST, R.HIDDEN))
 #: why a Trust stays as it is (:meth:`PeopleEdits.why_kind`). The last is for
 #: all that have no words of their own
 IN_DLC, OWNED, IN_QUEST, IN_GAME = "in dlc", "owned", "in quest", "in game"
@@ -199,6 +213,8 @@ class AllTrust:
     raised: int = 0
     #: how many people are marked as met for it
     marked: int = 0
+    #: how many more weren't met, and are only given a Trust
+    trusted: int = 0
     #: who still owes a gift: how many stop just below the top, and how many
     #: go to it
     held: int = 0
@@ -358,6 +374,19 @@ class PeopleEdits:
         of the codex is there, or a Trust."""
         return self.level(key) > 0
 
+    def has_met(self, key: int) -> bool:
+        """The same without a Trust that is only set here."""
+        return key in self._known or self.is_marked(key) \
+            or self.was_known(key) or self._adds(key) > 0
+
+    def is_trusted(self, key: int) -> bool:
+        """Whether only a Trust that is set here, and isn't what it was,
+        says that they are known."""
+        return not self.has_met(key) and any(
+            _set_to(self._edits, f"{_ONE}{c}", start) != start
+            for c in self.book.people[key].who
+            for start in (self.book.characters[c].start,))
+
     def was_known(self, key: int) -> bool:
         """Whether the save says so as it was read."""
         return key in self._known or key in self._start or any(
@@ -372,8 +401,7 @@ class PeopleEdits:
             return 0
         if key in self._known:
             return max(1, self._known[key])
-        return int(self.is_marked(key) or self.was_known(key)
-                   or self._adds(key) > 0)
+        return int(self.has_met(key) or self.is_trusted(key))
 
     def about(self, key: int, everything: bool = False) -> str:
         """What the codex says about a person by now, or in the end."""
@@ -440,8 +468,11 @@ class PeopleEdits:
                 None if self._quests is None else
                 lambda k: self._planned(k, self._missions.get(k)),
                 self.dlc.why)
-            if self._quests is None and got.about in (R.WAITED, R.COUNTED):
+            if self._quests is None and got.about in (
+                    R.QUEST, R.WAITED, R.COUNTED):
                 got = replace(got, about=R.UNREAD)
+            if got.why and got.about in _BY_HAND:
+                got = replace(got, why="", alone=True)
         one, many = map(tr, _WHY_NOT[got.about]) if got.about in _WHY_NOT \
             else (got.why or got.warn, got.many)
         if got.about == R.OF_DLC:
@@ -465,13 +496,13 @@ class PeopleEdits:
         alone; the most first."""
         out, left = [], Counter()
         for k in self.book.people:
-            if not self.is_known(k):
+            if not self.has_met(k):
                 r = self.rule(k)
                 if r.why or r.alone:
-                    left[r.many, not r.why] += 1
+                    left[r.many, not r.why] += not self.is_trusted(k)
                 else:
                     out.append(k)
-        return out, [(n, *what) for what, n in left.most_common()]
+        return out, [(n, *what) for what, n in left.most_common() if n]
 
     def side_effects(self, keys: Iterable[int]) -> list[str]:
         """What else marking these does, a sentence each."""
@@ -488,11 +519,12 @@ class PeopleEdits:
     def mark(self, key: int) -> None:
         """Mark somebody as met. Raises :class:`BadValue` with the reason
         when that can't be done."""
-        if key not in self.book.people or self.is_known(key):
+        if key not in self.book.people or self.has_met(key):
             return
-        if why := self.why_not_met(key):
-            raise BadValue(why)
-        self._edits[f"{MET}{key}", ON] = _ALONE
+        r = self.rule(key)
+        if r.why:
+            raise BadValue(r.why)
+        self._edits[f"{MET}{key}", ON] = _WARNED if r.alone else _ALONE
 
     def mark_everybody(self) -> int:
         """Mark everybody who can be at once. They are one change
@@ -503,18 +535,29 @@ class PeopleEdits:
         return len(keys)
 
     def unmark(self, key: int) -> None:
-        """Take that back, and a Trust that can't be without it."""
-        if self._edits.pop((f"{MET}{key}", ON), None) is not None:
-            for c in self.book.people[key].who:
-                if f"{_ONE}{c}" not in self._records:
-                    for name in (TRUST, TRUST_ALL):
-                        self._edits.pop((f"{_ONE}{c}", name), None)
+        """Take that back, and the Trust that was only set after it. One that
+        was there before, or with a warning, stays: it can be without."""
+        mark = f"{MET}{key}", ON
+        if mark not in self._edits:
+            return
+        order = list(self._edits)
+        after = set(order[order.index(mark):])
+        if self._edits.pop(mark) == _WARNED:
+            return
+        for c in self.book.people[key].who:
+            if f"{_ONE}{c}" not in self._records:
+                for at in ((f"{_ONE}{c}", TRUST), (f"{_ONE}{c}", TRUST_ALL)):
+                    if at in after:
+                        self._edits.pop(at, None)
 
     def settle(self) -> int:
         """Unmark whoever can't be marked as met any more, because a quest
-        that was completed too was taken back, and their Trust. Gives how
-        many that are."""
-        gone = [k for k in self._marked(self._edits) if self.rule(k).why]
+        that was completed too was taken back, and their Trust. So does who
+        would need a warning now and was marked without one. Gives how many
+        that are."""
+        gone = [k for k in self._marked(self._edits)
+                if (r := self.rule(k)).why or r.alone
+                and self._edits[f"{MET}{k}", ON] != _WARNED]
         for k in gone:
             self.unmark(k)
         return len(gone)
@@ -546,6 +589,18 @@ class PeopleEdits:
         # the one to fight has a record too, but no Trust
         return [k for k in have if self._character(k).trust] or have or [
             f"{_ONE}{c.key}" for c in who if c.trust][:1]
+
+    def twins(self, card: str) -> list[str]:
+        """The other Trusts that are set along with one the save doesn't
+        have: a few people are two characters, and nothing says which of
+        them the game goes by."""
+        key = self.person_of(card)
+        if key is None or card in self._records or card.startswith(MET) \
+                or self.cards(key) != [card]:
+            return []
+        return [at for c in self.book.people[key].who
+                if self.book.characters[c].trust
+                and (at := f"{_ONE}{c}") != card and not self.trust(at).why]
 
     def others(self) -> list[Trust]:
         """Every Trust in the save that is with nobody in the list of
@@ -628,27 +683,23 @@ class PeopleEdits:
         if r is not None:
             return ""
         key = self.person_of(card)
-        if key is None or not self.is_known(key):
-            return tr(
-                "save.people.why_not_met"
-                if key is None or self.rule(key).why
-                else "save.people.why_mark_first")
-        if not self.is_marked(key) and not self.was_known(key):
-            return tr("save.people.why_elsewhere")
-        if key in self._start and key not in self._known:
-            return tr("save.people.why_from_start")
-        if sum(self.book.characters[k].trust
-               for k in self.book.people[key].who) > 1:
-            return tr("save.people.why_which_one")
-        return ""
+        if key is None:
+            return tr("save.people.why_not_met")
+        if self.has_met(key):
+            return ""
+        about = self.rule(key).about
+        return tr("save.people.why_not_met") if about == R.UNREAD \
+            else self.dlc.why if about == R.OF_DLC else ""
 
     def set(self, card: str, value: int) -> None:
         """Set a Trust. Raises :class:`BadValue` with the reason when that
-        can't be done."""
+        can't be done. Somebody who wasn't met is marked as met with it,
+        where that takes nothing away."""
         t = self.trust(card)
         if value == t.original:
             self._edits.pop((card, TRUST), None)
             self._edits.pop((card, TRUST_ALL), None)
+            self._unmark_with(card)
             return
         if t.why:
             raise BadValue(t.why)
@@ -657,8 +708,19 @@ class PeopleEdits:
                               high=HIGH))
         if value > t.top:
             raise BadValue(tr("save.people.bad_above_top", top=t.top))
+        key = self.person_of(card)
+        if key is not None and self.has_entry(key) and not self.has_met(key):
+            r = self.rule(key)
+            if not r.why and not r.alone:
+                self._edits[f"{MET}{key}", ON] = _WITH_ONE
         self._edits.pop((card, TRUST_ALL), None)
         self._edits[card, TRUST] = value
+
+    def _unmark_with(self, card: str) -> None:
+        """Take back that somebody was marked because of this Trust."""
+        at = f"{MET}{self.person_of(card)}", ON
+        if self._edits.get(at) == _WITH_ONE:
+            del self._edits[at]
 
     def set_all(self, value: int, *, gifts: bool = True, unmet: bool = False,
                 keep: bool = False) -> AllTrust:
@@ -666,9 +728,9 @@ class PeopleEdits:
         others the save has one with, to the most (HIGH) or to none (LOW).
         Nobody goes down for the most, or below 0 for none. With ``gifts``
         whoever still owes a thank-you gift stops just below the most, so
-        that the last step can be earned in the game. ``unmet`` marks those
-        as met who aren't yet, where that can be done for many at once and
-        gives them a Trust. It is one change, in place of an earlier one of
+        that the last step can be earned in the game. ``unmet`` gives those
+        one too who weren't met yet, and marks them as met where that can be
+        done for many at once. It is one change, in place of an earlier one of
         its kind, and goes over what was set one by one. With ``keep`` it
         goes on from the earlier one instead, so nobody goes down again."""
         if self.why:
@@ -706,16 +768,23 @@ class PeopleEdits:
                 put(card)
         for t in self.others():
             put(t.card)
-        marked = 0
+        marked = trusted = 0
         for key in self.to_mark()[0] if unmet else ():
+            had = self.is_trusted(key)      # it may be the most already
             self._edits[f"{MET}{key}", ON] = _WITH_TRUST
             # all are tried; who gets no Trust isn't marked for it either
             got = [put(card) for card in self.cards(key)]
-            if any(got):
+            if any(got) or had:
                 marked += 1
             else:
                 self.unmark(key)
-        return AllTrust(changed, raised, marked, held, full, tuple(
+        for key in self.book.people if unmet else ():
+            # who has no entry, or is only marked alone
+            if not self.is_known(key):
+                for card in self.cards(key):
+                    if not self.trust(card).why:
+                        trusted += put(card)
+        return AllTrust(changed, raised, marked, trusted, held, full, tuple(
             (n, why) for why, n in left.most_common()))
 
     def look_ahead(self, value: int, *, gifts: bool = True,
@@ -775,6 +844,7 @@ class PeopleEdits:
             self.unmark(int(card[len(MET):]))
         else:
             self._edits.pop((card, TRUST), None)
+            self._unmark_with(card)
 
     def change(self, card: str, name: str) -> tuple[str, str] | None:
         """The card a change goes under in the list of changes, and its
@@ -850,6 +920,9 @@ class PeopleEdits:
         card = f"{_ONE}{who}"
         c = self.book.character(who)
         r = self._records.get(card)
+        if r is None and (key := self.person_of(card)) is not None:
+            card = next((x for x in self.cards(key)
+                         if card in self.twins(x)), card)
         return _set_to(self._edits, card, r.value if r is not None
                        else c.start if c is not None else 0)
 
@@ -938,6 +1011,10 @@ class PeopleEdits:
                 # all at once can be what it was before one was changed
                 if (to := _set_to(edits, card, old)) != old:
                     out[card] = to
+                    for at in self.twins(card):
+                        t = self.trust(at)
+                        if (also := min(to, t.top)) != t.original:
+                            out[at] = also
         return out
 
     def write(self, body: F.Body, edits: Mapping[tuple[str, str], int]
