@@ -12,12 +12,14 @@ pytest.importorskip("PySide6")
 pytest.importorskip("qfluentwidgets")
 
 from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
 from cdse.engine import dlc_gate
 from cdse.engine import save_journal as N
 from cdse.engine.quest_tables import Link
+from cdse.gui.pages import quest_tree_view as V
 from tests import journal_synthetic as Q
 from tests import map_synthetic as P
 from tests.test_journal_view import (  # noqa: F401 - fixtures
@@ -334,6 +336,70 @@ def test_clicks_and_keys_choose(make):  # noqa: F811
     for zoom in (1.0, .4, .1):
         q.tree.zoom = zoom
         assert not q.tree.grab().isNull()
+
+
+def test_all_quests_have_a_picture(make):  # noqa: F811
+    """Also one that hasn't started, but not its text."""
+    def change(cat) -> None:
+        of = cat._journal_book.quests_dlc.quests
+        of[Q.SIEGE] = replace(of[Q.SIEGE], picture="siege")
+    _p, q = opened(make, change=change)
+    assert not q.is_open(Q.SIEGE)
+    assert q.tree.nodes[Q.SIEGE].picture == "siege"
+    q.tree.pick(Q.SIEGE)
+    assert q.photo.name == "siege"
+
+
+def test_zooming_moves_no_text(make):  # noqa: F811
+    """A text is laid out once, and looks the same at every zoom."""
+    _p, q = opened(make)
+    t = q.tree
+    node = replace(t.nodes[Q.CAMP], title="Where the Starlight Converges on",
+                   line="Not started", picture="")
+
+    def card(ratio: float):
+        im = V._sheet(V._W, V._H, ratio)
+        p = QPainter(im)
+        p.setFont(t.font())
+        t._card(p, node, V._WHOLE)
+        p.end()
+        im.setDevicePixelRatio(1)
+        return im.scaled(V._W, V._H, Qt.AspectRatioMode.IgnoreAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+
+    def ink(im) -> tuple[float, float, float]:
+        """How much text there is, and its middle."""
+        at = [(im.pixelColor(x, y).lightness() - 40, x, y)
+              for x in range(30, V._W - 6) for y in range(6, V._H - 6)]
+        at = [a for a in at if a[0] > 25]
+        much = sum(a[0] for a in at)
+        return (much, sum(a[0] * a[1] for a in at) / much,
+                sum(a[0] * a[2] for a in at) / much)
+    much, x, y = ink(card(2))
+    for ratio in (.8, .93, 1.07, 1.31, 1.6):
+        m, a, b = ink(card(ratio))
+        assert abs(a - x) < 1 and abs(b - y) < 1, ratio
+        assert .8 < m / much < 1.2
+
+
+def test_the_cards_come_back_after_the_whole_tree(make):  # noqa: F811
+    """No card stays a mere colour when the tree is zoomed in again, not
+    even while it is still moving."""
+    _p, q = opened(make)
+    t = q.tree
+    at = t.places.at[Q.CAMP]
+    t._go(QPointF(*at), .1, False)
+    wait(lambda: not t._rest.isActive())
+    t.grab()
+    assert (Q.CAMP, V._TINY) in t._made
+    t._go(QPointF(*at), 1.0, False)
+    assert t._rest.isActive()
+    drawn = []
+    paint = t._paint_look
+    t._paint_look = lambda p, key, look, box: (
+        drawn.append(look), paint(p, key, look, box))
+    t.grab()
+    assert set(drawn) == {V._WHOLE}
 
 
 def test_the_notifications_are_only_shown(make):  # noqa: F811

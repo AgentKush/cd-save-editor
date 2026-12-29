@@ -134,15 +134,17 @@ class SaveQuests:
 
     def shown(self, quest: Quest, everything: bool) -> tuple[str, str]:
         """The text and the picture for a quest: its own, or those of its
-        first step that has one. Without ``everything`` only of a step the
-        player has come to, or of any when he completed the quest here."""
+        first step that has one. Without ``everything`` the text is only that
+        of a step the player has come to, or of any when he completed the
+        quest here. The picture is one of those if it can be."""
         everything = everything or self.work is not None \
             and self.work.will_finish(quest.key)
         steps = [s for s in quest.steps
                  if everything or self.step_state(s) != UNMET]
         return (quest.about or next((s.about for s in steps if s.about), ""),
                 quest.picture or next(
-                    (s.picture for s in steps if s.picture), ""))
+                    (s.picture for s in (*steps, *quest.steps) if s.picture),
+                    ""))
 
     # -- what the game shows on screen ----------------------------------
 

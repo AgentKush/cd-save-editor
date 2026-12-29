@@ -68,7 +68,7 @@ def test_a_text_of_a_step_only_once_it_is_met(make):  # noqa: F811
         replace(c, picture="far"), replace(b, picture="near"), a))
     assert q.shown(camp, False) == ("How to Keep watch.", "near")
     assert q.shown(camp, True) == ("How to Leave the hills.", "far")
-    assert q.shown(replace(camp, steps=camp.steps[:1]), False) == ("", "")
+    assert q.shown(replace(camp, steps=camp.steps[:1]), False) == ("", "far")
 
 
 def test_the_quest_to_start_with(make):  # noqa: F811

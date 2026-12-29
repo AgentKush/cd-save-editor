@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import math
 import time
-from collections import defaultdict
-from collections.abc import Iterable
+import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
+from functools import lru_cache
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -26,6 +26,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QFontMetrics,
     QInputDevice,
     QLinearGradient,
@@ -33,12 +34,16 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QTextLayout,
+    QTextOption,
+    QTransform,
 )
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from cdse.engine.quest_layout import Places, Wire
+from cdse.engine.quest_layout import Net, Places, Port, route
+from cdse.engine.quest_tables import Link
 from cdse.engine.save_quests import DONE, NOW, UNMET
-from cdse.gui.pages.journal_board import _cover, _write
+from cdse.gui.pages.journal_board import _cover
 from cdse.gui.pages.skill_tree_view import (
     _SMOOTH,
     DARK,
@@ -60,9 +65,11 @@ __all__ = ["COLUMN", "ENDS", "ROW", "STARTS_ANEW", "Node", "QuestTree",
 _W, _H = 240, 86
 COLUMN, ROW = _W + 28, _H + 62
 _NEAREST, _FARTHEST, _READING = 1.6, 0.08, 1.0
-#: below this a card is only its title, written large, and below the other
-#: only how it stands
-_SMALL, _TINY = 0.55, 0.2
+#: Far away a card is only its title, written large, and from further away
+#: only how it stands. A look comes in between its two zooms: the large title
+#: at once, or two titles would be over each other.
+_WHOLE, _SMALL, _TINY = range(3)
+_FADES = {_SMALL: (.55, .5499), _TINY: (.23, .17)}
 #: the game completes it, or starts it anew, when it loads the save
 ENDS, STARTS_ANEW = "ends", "starts anew"
 _COLOURS = {DONE: GREEN, NOW: GOLD, UNMET: "#8a8683", ENDS: "#7fb8d8",
@@ -71,6 +78,115 @@ _LEFT, _MID = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignVCenter
 _CENTRE = Qt.AlignmentFlag.AlignHCenter
 #: where the small map is, from the corner, and its longest side
 _MAP_GAP, _MAP = 12, 170
+
+
+#: how much larger than it is written a text is laid out
+_FINE = 16
+
+
+@lru_cache(4000)
+def _laid(text: str, px: int, family: str, look: str, width: float,
+          height: float, align: Qt.AlignmentFlag, lines: int
+          ) -> tuple[QPainterPath, bool]:
+    """A text in a box at 0, 0, a little smaller and then cut off if it is too
+    long, and whether all of it fits. It is a drawing, laid out only once: a
+    font has other widths at every size, so its letters would move about while
+    the tree is zoomed. ``look`` is what the font leaves open."""
+    def broken(words: str, size: int) -> tuple[QTextLayout, float, float]:
+        font = QFont()
+        font.fromString(look)
+        named = game_font(family, size)
+        font.setFamilies(named.families())
+        font.setPixelSize(size * _FINE)
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        at = QTextLayout(words, font)
+        how = QTextOption()
+        how.setWrapMode(QTextOption.WrapMode.WordWrap)
+        at.setTextOption(how)
+        at.beginLayout()
+        y = wide = 0.0
+        while (line := at.createLine()).isValid():
+            line.setLineWidth(width * _FINE)
+            line.setPosition(QPointF(0, y))
+            y += line.height() + max(0, line.leading())
+            wide = max(wide, line.naturalTextWidth())
+        at.endLayout()
+        return at, y / _FINE, wide / _FINE
+
+    def fits(at: QTextLayout, high: float, wide: float) -> bool:
+        return at.lineCount() <= lines and high <= height + 1 \
+            and wide <= width + 1
+    whole, words, least = False, text, math.ceil(px * .8)
+    for size in range(px, least - 1, -1):
+        got = broken(text, size)
+        if fits(*got):
+            whole = True
+            break
+    while not whole and len(words) > 1:
+        words = words[:-1].rstrip()
+        got = broken(words + "\u2026", least)
+        if fits(*got):
+            break
+    layout, high, _wide = got
+    out = QPainterPath()
+    if align & Qt.AlignmentFlag.AlignVCenter:
+        top = (height - high) / 2
+    else:
+        top = 0.0
+    said = layout.text()
+    right = next((unicodedata.bidirectional(c) != "L" for c in text
+                  if unicodedata.bidirectional(c) in ("L", "R", "AL")), False)
+    for i in range(layout.lineCount()):
+        line = layout.lineAt(i)
+        part = said[line.textStart():line.textStart() + line.textLength()
+                    ].rstrip()
+        free = width * _FINE - line.naturalTextWidth()
+        x = free / 2 if align & Qt.AlignmentFlag.AlignHCenter \
+            else free if right else 0
+        out.addText(QPointF(x, top * _FINE + line.y() + line.ascent()),
+                    layout.font(), part)
+    return QTransform.fromScale(1 / _FINE, 1 / _FINE).map(out), whole
+
+
+def _write(p: QPainter, box: QRectF, text: str, px: int, family: str,
+           colour: str, align: Qt.AlignmentFlag, lines: int) -> bool:
+    """Write in a box. Says whether all of it fits."""
+    path, whole = _laid(text, px, family, p.font().toString(), box.width(),
+                        box.height(), align, lines)
+    p.fillPath(path.translated(box.topLeft()), QColor(colour))
+    return whole
+
+
+def _line(tops: Sequence[Port], bottoms: Sequence[Port], level: float
+          ) -> QPainterPath:
+    """Upright and level lines from all of ``tops`` to all of ``bottoms``,
+    round where the level one ends."""
+    out = QPainterPath()
+    ends = [(t.x, t.y) for t in tops] + [(b.x, b.y) for b in bottoms]
+    left, right = min(x for x, _y in ends), max(x for x, _y in ends)
+    if right - left < .01:
+        out.moveTo(left, min(y for _x, y in ends))
+        out.lineTo(left, max(y for _x, y in ends))
+        return out
+    r = min(8.0, (right - left) / 2, *(abs(level - y) for _x, y in ends))
+    inner = {left: left, right: right}
+    for edge, way in ((left, 1), (right, -1)):
+        # both up and down from there: a corner would say less than is true
+        if len({y < level for x, y in ends if abs(x - edge) < .01}) == 1:
+            inner[edge] = edge + way * r
+    out.moveTo(inner[left], level)
+    out.lineTo(inner[right], level)
+    for x, y in ends:
+        edge = left if abs(x - left) < .01 else right \
+            if abs(x - right) < .01 else None
+        if edge is None or inner[edge] == edge:
+            out.moveTo(x, y)
+            out.lineTo(x, level)
+        else:
+            out.moveTo(x, y)
+            out.lineTo(x, level + (r if y > level else -r))
+            out.quadTo(x, level, inner[edge], level)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,8 +265,9 @@ class QuestTree(QWidget):
         self.chosen = 0
         self.found: frozenset[int] = frozenset()
         self._hover = 0
-        self._paths: list[tuple[Wire, QPainterPath, QPointF]] = []
-        self._made: dict[int, tuple[float, QPixmap, bool]] = {}
+        self._nets: list[Net] = []
+        #: by card and look: for which zoom, and whether its title is cut
+        self._made: dict[tuple[int, int], tuple[float, QPixmap, bool]] = {}
         self._drag: tuple[QPointF, QPointF] | None = None
         self._dragged = self._on_map = False
         self._trail: list[tuple[float, QPointF]] = []
@@ -173,13 +290,14 @@ class QuestTree(QWidget):
     def show_nodes(self, nodes: Iterable[Node], places: Places) -> None:
         """Other cards, or the same in another state."""
         new = {n.key: n for n in nodes}
-        for key in [k for k in self._made if new.get(k) != self.nodes.get(k)]:
-            del self._made[key]
+        for at in [at for at in self._made
+                   if new.get(at[0]) != self.nodes.get(at[0])]:
+            del self._made[at]
         self.nodes = new
         if places is not self.places:
             self.places = places
             self._made.clear()
-            self._paths = self._draw_paths()
+            self._nets = route(places, _H, _W)
             self.stop()
         self._keep_in()
         self._name()
@@ -193,7 +311,7 @@ class QuestTree(QWidget):
 
     def pictures(self) -> set[str]:
         """The names of the pictures of the cards in sight."""
-        if self.zoom < _SMALL:
+        if self._far(_SMALL) == 1:
             return set()
         see = self._seen().adjusted(-COLUMN, -ROW, COLUMN, ROW)
         return {n.picture for k, n in self.nodes.items()
@@ -203,30 +321,12 @@ class QuestTree(QWidget):
         x, y = self.places.at[key]
         return QRectF(x - _W / 2, y - _H / 2, _W, _H)
 
-    def _draw_paths(self) -> list[tuple[Wire, QPainterPath, QPointF]]:
-        """The lines, those that end at one card side by side."""
-        into: dict[int, list[Wire]] = defaultdict(list)
-        for w in self.places.wires:
-            into[w.link.after].append(w)
-        out = []
-        for wires in into.values():
-            wires.sort(key=lambda w: w.points[-2][0])
-            apart = min(24.0, (_W - 60) / len(wires))
-            for i, w in enumerate(wires):
-                shift = (i - (len(wires) - 1) / 2) * apart
-                points = [QPointF(*at) for at in w.points]
-                points[-1] += QPointF(shift, 0)
-                path = QPainterPath(points[0] + QPointF(0, _H / 2))
-                for a, b in pairwise(points):
-                    top = QPointF(a.x(), a.y() + _H / 2)
-                    end = QPointF(b.x(), b.y() - _H / 2)
-                    path.lineTo(top)        # past the cards of a row
-                    half = QPointF(0, (end.y() - top.y()) * .55)
-                    path.cubicTo(top + half, end - half, end)
-                out.append((w, path, path.currentPosition()))
-        return out
-
     # -- where it is ----------------------------------------------------
+
+    def _far(self, look: int) -> float:
+        """How much of a look there is at this zoom, from 0 to 1."""
+        near, far = _FADES[look]
+        return max(0.0, min(1.0, (near - self.zoom) / (near - far)))
 
     def _seen(self) -> QRectF:
         """What of the tree is in sight."""
@@ -329,8 +429,8 @@ class QuestTree(QWidget):
                 return True
         elif event.type() == QEvent.Type.ToolTip:
             n = self.nodes.get(self.node_at(QPointF(event.pos())))
-            cut = n and (self.zoom < _SMALL
-                         or self._made.get(n.key, (0, None, True))[2])
+            cut = n and (self._far(_SMALL) > 0 or self._made.get(
+                (n.key, _WHOLE), (0, None, True))[2])
             QToolTip.showText(event.globalPos(), ", ".join(filter(None, (
                 n.title, n.line))) if cut else "", self)
             return True
@@ -493,42 +593,60 @@ class QuestTree(QWidget):
         self.update()
 
     def _paint_wires(self, p: QPainter, see: QRectF) -> None:
-        def mine(w: Wire) -> bool:
-            return self.chosen in (w.link.before, w.link.after)
-        for hot in (False, True):
-            for w, path, end in self._paths:
-                if mine(w) != hot or not path.boundingRect().adjusted(
-                        -9, -9, 9, 9).intersects(see):
-                    continue
-                before = self.nodes.get(w.link.before)
-                done = before is not None and before.state == DONE
-                colour = QColor(TEXT if hot else GOLD if done else "#77746f")
-                if not hot:
-                    colour.setAlphaF(.42)
-                thick = 2.6 if w.link.whole else 1.5
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor(DARK), thick + 4))
-                p.drawPath(path)
-                p.setPen(QPen(colour, thick, Qt.PenStyle.SolidLine if done
-                              else Qt.PenStyle.DashLine))
-                p.drawPath(path)
-                p.setPen(QPen(colour, 1.4))
-                p.setBrush(colour if w.link.whole else QColor(DARK))
-                p.drawPolygon([end + QPointF(0, -1), end + QPointF(-6, -11),
-                               end + QPointF(6, -11)])
+        """The lines, and over them those of the chosen card."""
+        for net in self._nets:
+            self._paint_net(p, net, net.tops, net.bottoms, see, False)
+        for net in self._nets:
+            def ours(port: Port) -> list[Link]:
+                return [k for k in port.links
+                        if self.chosen in (k.before, k.after)]
+            tops = [t for t in net.tops if ours(t)]
+            # a line that goes on below is only ours for what is ours there
+            bottoms = [b for b in net.bottoms if ours(b)]
+            if tops and bottoms:
+                self._paint_net(p, net, tops, bottoms, see, True)
+
+    def _paint_net(self, p: QPainter, net: Net, tops: Sequence[Port],
+                   bottoms: Sequence[Port], see: QRectF, hot: bool) -> None:
+        path = _line(tops, bottoms, net.level)
+        if not path.boundingRect().adjusted(-9, -12, 9, 12).intersects(see):
+            return
+        done = all(self.nodes[k.before].state == DONE for t in tops
+                   for k in t.links if k.before in self.nodes)
+        colour = QColor(TEXT if hot else "#a98a5c" if done else "#5f5e60")
+        # it stays a line when all of the tree is in sight
+        thick = max(2.4 if hot else 1.6, .9 / self.zoom)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        # where two cross, the upper one leaves a gap in the other
+        p.setPen(QPen(QColor(DARK), thick + 5, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.FlatCap))
+        p.drawPath(path)
+        pen = QPen(colour, thick, Qt.PenStyle.SolidLine,
+                   Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+        if not net.whole:
+            pen.setDashPattern([4, 3])
+        p.setPen(pen)
+        p.drawPath(path)
+        p.setPen(QPen(colour, 1.2, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
+        p.setBrush(colour if net.whole else QColor(DARK))
+        for b in bottoms:
+            if b.quest:
+                # above the small words on the card's edge
+                over = 11 if self._far(_SMALL) < 1 and b.quest in self.nodes \
+                    and self.nodes[b.quest].above else 1
+                end = QPointF(b.x, b.y - over)
+                p.drawPolygon([end, end + QPointF(-5, -9),
+                               end + QPointF(5, -9)])
 
     def _paint_card(self, p: QPainter, key: int, box: QRectF) -> None:
-        ratio = self.zoom * self.devicePixelRatioF()
-        old = self._made.get(key)
-        busy = self._rest.isActive() or self._drag is not None
-        if old is None or old[0] != ratio and not busy:
-            im = _sheet(_W, _H, ratio)
-            q = QPainter(im)
-            q.setRenderHints(_SMOOTH)
-            cut = self._card(q, self.nodes[key])
-            q.end()
-            old = self._made[key] = ratio, QPixmap.fromImage(im), cut
-        p.drawPixmap(box, old[1], QRectF(old[1].rect()))
+        small, tiny = self._far(_SMALL), self._far(_TINY)
+        for look, much in ((_WHOLE, float(small < 1)),
+                           (_SMALL, small if tiny < 1 else 0), (_TINY, tiny)):
+            if much:
+                p.setOpacity(much)
+                self._paint_look(p, key, look, box)
+        p.setOpacity(1)
         n = self.nodes[key]
         if key == self.chosen or key in self.found or key == self._hover:
             strong = key == self.chosen
@@ -536,10 +654,30 @@ class QuestTree(QWidget):
             p.setPen(QPen(QColor(PICKED if strong else GOLD),
                           (3 if strong else 1.6) / min(1, self.zoom)))
             p.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 4, 4)
-        if self.zoom >= _SMALL:
+        if small < 1:
+            p.setOpacity(1 - small)
             for text, y in ((n.above, box.top()), (n.below, box.bottom())):
                 if text:
                     self._edge(p, text, box.center().x(), y)
+            p.setOpacity(1)
+
+    def _paint_look(self, p: QPainter, key: int, look: int, box: QRectF
+                    ) -> None:
+        """One of the looks of a card, which is painted again for another
+        zoom once the tree rests."""
+        ratio, at = self.zoom * self.devicePixelRatioF(), (key, look)
+        old = self._made.get(at)
+        busy = self._rest.isActive() or self._drag is not None
+        if old is None or old[0] != ratio and not busy:
+            im = _sheet(_W, _H, ratio)
+            q = QPainter(im)
+            q.setFont(self.font())
+            q.setRenderHints(_SMOOTH)
+            cut = self._card(q, self.nodes[key], look)
+            q.end()
+            old = self._made[at] = ratio, QPixmap.fromImage(im), cut
+        # a sheet has whole pixels, so it is a little larger than the card
+        p.drawPixmap(box, old[1], QRectF(0, 0, _W * old[0], _H * old[0]))
 
     def _edge(self, p: QPainter, text: str, x: float, y: float) -> None:
         """Small words that lie on the edge of a card."""
@@ -551,22 +689,21 @@ class QuestTree(QWidget):
         _write(p, box.adjusted(5, 0, -5, 0), text, 11, self.family,
                "#e2cfa9", _CENTRE | _MID, 1)
 
-    def _card(self, p: QPainter, n: Node) -> bool:
-        """Paint a whole card at 0, 0. Says whether its title is cut."""
+    def _card(self, p: QPainter, n: Node, look: int) -> bool:
+        """Paint a card at 0, 0. Says whether its title is cut."""
         inner = QRectF(1, 1, _W - 2, _H - 2)
         shape = QPainterPath()
         shape.addRoundedRect(inner, 3, 3)
         p.fillPath(shape, QColor("#1b1c1f" if n.state == UNMET
                                  else "#26241f" if n.state == NOW
                                  else "#222325"))
-        small = self.zoom < _SMALL
         im = self.art.get(n.picture.strip()) if n.picture else None
-        if im is not None and not small:
+        if im is not None and look == _WHOLE:
             # fades out to the right, like the game's list of quests
             side = _sheet(110, _H, p.device().devicePixelRatio())
             q = QPainter(side)
             q.setRenderHints(_SMOOTH)
-            q.setOpacity(.45 if n.state == UNMET else 1)
+            q.setOpacity(.7 if n.state == UNMET else 1)
             _cover(q, im, QRectF(0, 0, 110, _H))
             q.setOpacity(1)
             q.setCompositionMode(
@@ -585,19 +722,21 @@ class QuestTree(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(shape)
         colour = "#b9b4b0" if n.state == UNMET else TEXT
-        if self.zoom < _TINY:
+        if look == _TINY:
             fill = QColor(_COLOURS[n.state])
             fill.setAlphaF(.75)
             p.fillPath(shape, fill)
             return True
-        if small:
-            fits, _h = _write(p, inner.adjusted(24, 3, -8, -3), n.title, 25,
-                              self.family, colour, _CENTRE | _MID, 3)
+        if look == _SMALL:
+            fits = _write(p, inner.adjusted(27, 3, -8, -3), n.title, 25,
+                          self.family, colour, _LEFT | _MID, 3)
             paint_sign(p, n.state, 14, 14, 9)
             return not fits
-        left = 96 if im is not None else 14
-        fits, _h = _write(
-            p, QRectF(left, 7, _W - left - 8, 46), n.title, 16, self.family,
+        # the title doesn't move when its picture comes
+        left = 96 if n.picture.strip() else 14
+        fits = _write(
+            p, QRectF(left, 12, _W - left - 8, 42) if n.above
+            else QRectF(left, 7, _W - left - 8, 46), n.title, 16, self.family,
             colour, _LEFT | _MID, 2)
         paint_sign(p, n.state, left + 7, _H - 19, 6)
         _write(p, QRectF(left + 20, _H - 29, _W - left - 26, 20),

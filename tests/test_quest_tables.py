@@ -255,6 +255,57 @@ def test_places():
         assert all(b[1] > a[1] for a, b in zip(w.points, w.points[1:]))
 
 
+def lines_are_clean(p, high: float, wide: float) -> list:
+    """All links are drawn, over no card, and no two lines on each other."""
+    nets = L.route(p, high, wide)
+    ends, ups, flats = set(), [], []
+    for net in nets:
+        for t in net.tops:
+            assert t.y - 1 < net.level
+            ups.append((t.x, t.y, net.level, net))
+            ends |= {(k, "from") for k in t.links if t.quest == k.before}
+        for b in net.bottoms:
+            assert net.level < b.y
+            ups.append((b.x, net.level, b.y, net))
+            ends |= {(k, "to") for k in b.links if b.quest == k.after}
+            if b.quest:
+                assert abs(b.x - p.at[b.quest][0]) < wide / 2 - 8
+        xs = [e.x for e in (*net.tops, *net.bottoms)]
+        if max(xs) - min(xs) > .01:
+            flats.append((net.level, min(xs), max(xs), net))
+    assert ends == {(w.link, e) for w in p.wires for e in ("from", "to")}
+    for x, y in p.at.values():
+        assert not any(abs(u[0] - x) < wide / 2 and u[1] < y + high / 2 - .01
+                       and u[2] > y - high / 2 + .01 for u in ups)
+        assert not any(abs(f[0] - y) < high / 2 + 8 and f[1] < x + wide / 2
+                       and f[2] > x - wide / 2 for f in flats)
+    for i, a in enumerate(flats):
+        assert not any(abs(a[0] - b[0]) < 5 and a[1] < b[2] and b[1] < a[2]
+                       for b in flats[:i])
+    for i, a in enumerate(ups):
+        assert not any(a[3] is not b[3] and abs(a[0] - b[0]) < 2
+                       and a[1] < b[2] - .01 and b[1] < a[2] - .01
+                       for b in ups[:i])
+    return nets
+
+
+def test_the_lines():
+    p = L.arrange([1, 2, 3, 4, 5, 6], links(
+        (1, 3), (1, 4), (2, 3), (2, 4), (4, 5), (1, 6), (5, 6)),
+        card=268, row=148)
+    nets = lines_are_clean(p, 86, 240)
+    # two that open the same two share a line, with one arrow at each
+    both = next(n for n in nets if {b.quest for b in n.bottoms} == {3, 4})
+    assert {t.quest for t in both.tops} == {1, 2}
+    # a long way goes past the cards, and two ways of waiting stay apart
+    p = L.arrange([1, 2, 3, 4], [*links((1, 2), (2, 3), (1, 4)),
+                                 Link(3, 4, whole=False)],
+                  card=268, row=148)
+    nets = lines_are_clean(p, 86, 240)
+    assert {n.whole for n in nets if any(
+        b.quest == 4 for b in n.bottoms)} == {True, False}
+
+
 def test_nothing_to_place():
     p = L.arrange([], [], card=100, row=50)
     assert not p.at and not p.wires and p.height == 0 and p.loose is None
@@ -310,7 +361,8 @@ def test_the_games_quests_with_the_dlc(real):  # noqa: F811
     assert len(b.links) == 351
     for story in (True, False):
         keys = [k for k, q in b.quests.items() if q.story is story]
-        p = L.arrange(keys, b.links, card=264, row=150)
+        p = L.arrange(keys, b.links, card=268, row=148)
+        lines_are_clean(p, 86, 240)
         spots = sorted(p.at.values())
         assert len(set(spots)) == len(keys)
         assert not any(abs(a[0] - c[0]) < 263 and a[1] == c[1]

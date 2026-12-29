@@ -11,17 +11,21 @@ without circles, drawn in rows (Sugiyama's way):
 
 Groups without a line between them stand next to each other, and quests
 without any line come last, in a plain grid.
+
+:func:`route` then draws the links the way a flow chart does, with upright and
+level lines only. Quests that open the same ones share a line (:class:`Net`),
+so each card has one line coming in, and not one for each quest it needs.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import pairwise, permutations
 
 from cdse.engine.quest_tables import PLACE, Link
 
-__all__ = ["Places", "Wire", "arrange", "drawn"]
+__all__ = ["Net", "Places", "Port", "Wire", "arrange", "drawn", "route"]
 
 #: a bend of a line that passes a row: ``(before, row)``
 _Bend = tuple[int, int]
@@ -33,6 +37,31 @@ class Wire:
     link: Link
     #: from the earlier quest's middle to the later one's, a point a row
     points: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Port:
+    """Where a line leaves a card, or comes to one."""
+
+    x: float
+    y: float
+    #: the quest, or 0 where a line only passes a row
+    quest: int
+    #: the links that go through here
+    links: frozenset[Link]
+
+
+@dataclass(frozen=True, slots=True)
+class Net:
+    """One line between two rows: all of ``tops`` lead to all of
+    ``bottoms``."""
+
+    tops: tuple[Port, ...]
+    bottoms: tuple[Port, ...]
+    #: how high its level part is
+    level: float
+    #: what it leads to waits as a whole, not only some of its steps
+    whole: bool
 
 
 @dataclass
@@ -331,4 +360,174 @@ def arrange(keys: Iterable[int], links: Iterable[Link], *,
         y += -(-len(lone) // columns) * row
         out.width = max(out.width, min(len(lone), columns) * card)
     out.height = y
+    return out
+
+
+# ── the lines ──────────────────────────────────────────────────────────
+
+#: between lines that leave one card, or pass a row next to each other
+_APART = 14
+#: a line this little aside goes straight down instead
+_NEARLY = 26
+#: room above and below the level parts, the lower one with the arrow
+_OVER, _UNDER = 12, 24
+
+
+@dataclass
+class _Net:
+    ups: tuple[_Node, ...]
+    #: what it leads to: a card, or one of the lines that pass a row
+    downs: list[tuple[_Node, int]]
+    whole: bool
+    links: dict[_Node, set[Link]]
+    tops: dict[_Node, float] = field(default_factory=dict)
+    feet: list[float] = field(default_factory=list)
+
+    @property
+    def straight(self) -> bool:
+        return len({round(x, 3) for x in (*self.tops.values(), *self.feet)
+                    }) == 1
+
+    def span(self) -> tuple[float, float]:
+        every = *self.tops.values(), *self.feet
+        return min(every), max(every)
+
+
+def _worse(a: _Net, b: _Net) -> int:
+    """What it costs when the level part of ``a`` is above that of ``b``:
+    how often they cross, and much more where they would lie on each
+    other."""
+    (al, ar), (bl, br) = a.span(), b.span()
+    return sum(bl < x < br for x in a.feet) \
+        + sum(al < x < ar for x in b.tops.values()) \
+        + 50 * sum(abs(x - y) < 5 for x in a.feet for y in b.tops.values())
+
+
+def _levels(nets: list[_Net]) -> list[int]:
+    """In which of the rows of level parts each of these goes."""
+    def cost(order: Sequence[int]) -> int:
+        return sum(_worse(nets[a], nets[b]) for i, a in enumerate(order)
+                   for b in order[i + 1:])
+    order = sorted(range(len(nets)), key=lambda i: nets[i].span())
+    if len(nets) < 6:
+        order = list(min(permutations(order), key=cost))
+    else:
+        better = True
+        while better:
+            better = False
+            for i in range(len(order) - 1):
+                a, b = order[i], order[i + 1]
+                if _worse(nets[b], nets[a]) < _worse(nets[a], nets[b]):
+                    order[i], order[i + 1], better = b, a, True
+    level: dict[int, int] = {}
+    for i in order:
+        low, high = nets[i].span()
+        level[i] = 1 + max((level[k] for k in level
+                            if nets[k].span()[0] < high + _APART
+                            and nets[k].span()[1] > low - _APART), default=-1)
+    return [level[i] for i in range(len(nets))]
+
+
+def _channel(up_of: dict[_Node, dict[_Node, set[Link]]],
+             strands: dict[_Node, list[_Net]]) -> list[_Net]:
+    """The lines between two rows. ``up_of`` says what leads to each node
+    of the lower one, and ``strands`` which lines leave it."""
+    nets: dict[tuple, _Net] = {}
+    for n, ups in up_of.items():
+        if isinstance(n, tuple):        # a line of its own for each below
+            parts = [(i, k.whole, {ups_: k.links[n] & links
+                                   for ups_, links in ups.items()})
+                     for i, k in enumerate(strands[n])]
+        else:
+            parts = [(0, whole, {u: here for u, links in ups.items() if (
+                here := {k for k in links if k.whole == whole})})
+                for whole in (True, False)]
+        for i, whole, by in parts:
+            if not by:
+                continue
+            key = frozenset(by), whole
+            net = nets.setdefault(key, _Net(
+                tuple(by), [], whole, defaultdict(set)))
+            net.downs.append((n, i))
+            for u, links in by.items():
+                net.links[u] |= links
+                net.links[n] |= links
+    return list(nets.values())
+
+
+def route(places: Places, height: float, width: float) -> list[Net]:
+    """The lines of these places, for cards of that size."""
+    spot: dict[_Node, tuple[float, float]] = dict(places.at)
+    #: by how high the lower row is: what leads to each node there
+    rows: dict[float, dict[_Node, dict[_Node, set[Link]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(set)))
+    for w in places.wires:
+        way: list[_Node] = [w.link.before, *(
+            (w.link.before, i) for i in range(1, len(w.points) - 1)),
+            w.link.after]
+        for n, at in zip(way, w.points):
+            spot[n] = at
+        for a, b in pairwise(way):
+            rows[spot[b][1]][b][a].add(w.link)
+    out: list[Net] = []
+    strands: dict[_Node, list[_Net]] = defaultdict(list)
+    for low in sorted(rows, reverse=True):      # from below: see _channel
+        nets = _channel(rows[low], strands)
+        leaves: dict[_Node, list[_Net]] = defaultdict(list)
+        comes: dict[_Node, list[_Net]] = defaultdict(list)
+        for net in nets:
+            for u in net.ups:
+                leaves[u].append(net)
+            for n, _i in net.downs:
+                if n not in comes or comes[n][-1] is not net:
+                    comes[n].append(net)
+
+        def aim(net: _Net) -> float:
+            return sum(spot[n][0] for n, _i in net.downs) / len(net.downs)
+
+        def place(n: _Node, i: int, count: int) -> float:
+            apart = min(_APART, (width - 40) / max(1, count - 1)) \
+                if not isinstance(n, tuple) else _APART * .6
+            return spot[n][0] + (i - (count - 1) / 2) * apart
+        for u, mine in leaves.items():
+            mine.sort(key=aim)
+            for i, net in enumerate(mine):
+                net.tops[u] = place(u, i, len(mine))
+            strands[u] = mine
+        for net in nets:
+            net.feet = [place(n, i, len(strands[n])) if isinstance(n, tuple)
+                        else place(n, comes[n].index(net), len(comes[n]))
+                        for n, i in net.downs]
+            if len(net.ups) == len(net.downs) == 1:
+                [u], [(n, _i)], [foot] = net.ups, net.downs, net.feet
+                if abs(foot - net.tops[u]) <= _NEARLY:
+                    if not isinstance(n, tuple) and len(comes[n]) == 1:
+                        net.feet = [net.tops[u]]
+                    elif not isinstance(u, tuple) and len(leaves[u]) == 1:
+                        net.tops[u] = foot
+            for i, (n, _i) in enumerate(net.downs):     # or there's a kink
+                if not isinstance(n, tuple) and len(comes[n]) == 1:
+                    net.feet[i] = next(
+                        (x for x in net.tops.values()
+                         if abs(x - net.feet[i]) <= _APART), net.feet[i])
+        top = max(spot[u][1] for net in nets for u in net.ups) + height / 2
+        end = low - height / 2
+        bent = [net for net in nets if not net.straight]
+        at = _levels(bent)
+        count = max(at, default=0) + 1
+        room = end - _UNDER - (top + _OVER)
+        step = min(12.0, room / max(1, count - 1))
+        first = top + _OVER + (room - step * (count - 1)) / 2
+        level = {id(net): first + step * k for net, k in zip(bent, at)}
+        for net in nets:
+            out.append(Net(
+                tuple(Port(x, spot[u][1] + height / 2,
+                           u if not isinstance(u, tuple) else 0,
+                           frozenset(net.links[u]))
+                      for u, x in net.tops.items()),
+                tuple(Port(x, low + height / 2 if isinstance(n, tuple)
+                           else end, 0 if isinstance(n, tuple) else n,
+                           frozenset(k for k in net.links[n]))
+                      for (n, _i), x in zip(net.downs, net.feet)),
+                level.get(id(net), (top + end) / 2), net.whole))
     return out

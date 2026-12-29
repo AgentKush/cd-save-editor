@@ -5,7 +5,7 @@ save editor's Journal.
 can be changed is which goal the game shows on screen
 (``cdse.engine.save_quests``), and which quests are completed or start anew
 (``cdse.engine.quest_edits``); ``quest_dialogs`` asks before that. Every
-quest has its name. What one is about, its picture and its steps are only
+quest has its name and its picture. What one is about and its steps are only
 told once the player has come to it, unless the switch shows them.
 """
 from __future__ import annotations
@@ -513,8 +513,7 @@ class QuestPage(QWidget):
                 None, (x.chapter.replace(
                     tr("save.journalui.chapter_word"),
                     tr("save.journalui.chapter_short")), words, part))),
-            sign or state, q.shown(x, self._all)[1] if self.is_open(key)
-            else "", x.dlc,
+            sign or state, q.shown(x, self._all)[1], x.dlc,
             followed is not None and followed[0].key == key, above, below)
 
     # -- going about ----------------------------------------------------
@@ -618,8 +617,7 @@ class QuestPage(QWidget):
         _clear(self._rows)
         x = q.book.quests.get(key)
         self.panel.setVisible(x is not None)
-        about, picture = q.shown(x, self._all) \
-            if x and self.is_open(key) else ("", "")
+        about, picture = q.shown(x, self._all) if x else ("", "")
         self.photo.name = picture
         self.photo.setVisible(bool(self.photo.name))
         self.photo.update()
