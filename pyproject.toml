@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crimson-desert-save-editor"
+description = "An editor for your own Crimson Desert saves"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY.md", "licenses/*"]
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = [
+    "PySide6>=6.11,<6.12",
+    "PySide6-Fluent-Widgets>=1.11,<1.12",
+    "cryptography>=44",
+    "lz4>=4.4",
+    "pillow>=11",
+    "psutil>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.16", "pyinstaller>=6.21"]
+
+[project.gui-scripts]
+cd-save-editor = "cdse.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "cdse.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint.per-file-ignores]
+# read what is there of a game folder, and go on without what isn't
+"src/cdse/archive/*" = ["BLE001"]
+"src/cdse/storage/*" = ["BLE001", "S110", "S112"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+markers = ["save_editor: the save editor's own tests"]

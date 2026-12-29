@@ -1,0 +1,80 @@
+# The recipe for PyInstaller, for Windows and for a Mac:
+#   python -m PyInstaller save-editor.spec --noconfirm
+# On a Mac run scripts/build-macos.sh instead, which also signs the app.
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all, collect_data_files
+
+ROOT = Path(SPECPATH)
+MAC = sys.platform == "darwin"
+sys.path.insert(0, str(ROOT / "src"))
+from cdse import APP_NAME, __version__
+
+frame_datas, frame_binaries, frame_imports = collect_all("qframelesswindow")
+datas = [
+    *collect_data_files("qfluentwidgets"), *frame_datas,
+    ("src/cdse/translations", "cdse/translations"),
+    ("schemas", "schemas"),
+    ("assets", "assets"),
+    ("licenses", "licenses"), ("LICENSE", "."), ("THIRD-PARTY.md", "."),
+]
+binaries = list(frame_binaries)
+if not MAC:
+    # Qt asks for icuuc.dll, which is a part of Windows but not of Wine
+    binaries += [(f"vendor/icu/{n}.dll", "PySide6")
+                 for n in ("icu", "icuuc", "icuin")]
+
+a = Analysis(
+    ["src/cdse/__main__.py"], pathex=["src"], binaries=binaries, datas=datas,
+    hiddenimports=["PySide6.QtSvg", "PySide6.QtXml", *frame_imports],
+    excludes=[
+        "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia",
+        "PySide6.QtMultimediaWidgets", "PySide6.QtWebEngineCore",
+        "PySide6.QtWebEngineWidgets", "PySide6.QtPdf", "PySide6.QtTest",
+        "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtNetwork",
+        "PySide6.Qt3DCore", "PySide6.QtCharts", "PySide6.QtDBus",
+        "numpy", "scipy", "colorthief", "tkinter", "setuptools",
+        "pkg_resources", "pytest"],
+)
+
+# what the hooks bring along and nothing here asks for
+UNUSED = {
+    "opengl32sw.dll", "qt6pdf.dll", "qt6quick.dll", "qt6qml.dll",
+    "qt6qmlmodels.dll", "qt6qmlmeta.dll", "qt6qmlworkerscript.dll",
+    "qt6virtualkeyboard.dll", "qt6opengl.dll", "qt6network.dll",
+    "qdirect2d.dll", "qtvirtualkeyboardplugin.dll", "qpdf.dll", "qtiff.dll",
+    "qwebp.dll", "qicns.dll", "qtga.dll", "qwbmp.dll"}
+CODECS = ("_avif", "_webp", "_imagingcms")
+LANGUAGES = {"ar", "de", "en", "es", "fr", "id", "it", "ja", "ko", "pl", "pt",
+             "ru", "tr", "uk", "zh"}
+
+
+def wanted(name: str) -> bool:
+    file = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if file.endswith(".qm"):
+        words = file[:-3].split("_")
+        return bool(LANGUAGES & set(words[1:]))
+    return file not in UNUSED and not file.startswith(CODECS)
+
+
+a.binaries = [b for b in a.binaries if wanted(b[0])]
+a.datas = [d for d in a.datas if wanted(d[0])]
+pyz = PYZ(a.pure)
+
+if MAC:
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=APP_NAME,
+              console=False, upx=False, target_arch="arm64")
+    files = COLLECT(exe, a.binaries, a.datas, name=APP_NAME, upx=False)
+    app = BUNDLE(
+        files, name=f"{APP_NAME}.app", icon="assets/icon/app.icns",
+        bundle_identifier="io.github.agentkush.cd-save-editor",
+        version=__version__,
+        info_plist={
+            "CFBundleShortVersionString": __version__,
+            "LSMinimumSystemVersion": "15.0",      # as the game itself
+            "NSHighResolutionCapable": True,
+            "LSApplicationCategoryType": "public.app-category.utilities"})
+else:
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, name=APP_NAME,
+              console=False, upx=False, icon="assets/icon/app.ico")
