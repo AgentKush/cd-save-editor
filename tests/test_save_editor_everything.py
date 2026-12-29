@@ -11,6 +11,7 @@ from collections.abc import Callable
 import pytest
 
 from cdse.engine import journal_tables as J
+from cdse.engine import knowledge_rule as R
 from cdse.engine import save_editor as S
 from cdse.engine import save_file as F
 from cdse.engine import save_map as M
@@ -44,15 +45,20 @@ def written(doc: S.OpenSave) -> bytes:
 
 
 def same_answers(doc: S.OpenSave) -> int:
-    """What both parts say of everybody the save doesn't have."""
+    """What both parts say of everybody the save doesn't have. Only whom a
+    quest will need, and whom the Journal never shows, can be marked in the
+    People part, alone and with a warning, and not in the Journal."""
     j, e = doc.journal, doc.people
     asked = 0
     for k in e.book.people:
         if k <= 0 or k in e._known:
             continue
         a, b = j.rule(k), e.rule(k)
-        assert (bool(a.why), a.alone, bool(a.warn), a.about or b.about) == (
-            bool(b.why), b.alone, bool(b.warn), b.about), k
+        says = bool(a.why), a.alone, bool(a.warn), a.about or b.about
+        if a.about in (R.QUEST, R.HIDDEN):
+            assert says[:3] == (True, False, False), k
+            says = False, True, True, a.about
+        assert says == (bool(b.why), b.alone, bool(b.warn), b.about), k
         assert e.why_not_met(k) == b.why
         asked += 1
     return asked
@@ -200,7 +206,7 @@ def test_how_the_list_of_changes_reads(make):  # noqa: F811
     for step in STEPS.values():
         step(doc)
     texts = [c.text for c in doc.changes()]
-    assert texts.pop(0).startswith("Everyone, max all: 7 skills raised, free")
+    assert texts.pop(0).startswith("Everyone, max all: 8 skills raised, free")
     assert texts == [
         "Marked as met: 2 people", "Map: 3 areas marked as found",
         "Trust with Anna: 20 \u2192 40", "Trust with Bram: 100 \u2192 40",

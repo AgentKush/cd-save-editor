@@ -225,8 +225,8 @@ def test_somebody_met_in_the_people_part_and_the_journal(make, first):
         e.mark(H.EMIL)                      # nothing to do
         assert [c.card for c in doc.changes()] == [card]
         emil = f"{P.CARD}c{H.C[H.EMIL]}"
-        with pytest.raises(BadValue, match="Save that first"):
-            e.set(emil, 50)
+        e.set(emil, 50)                     # their Trust can be set at once
+        assert not e.is_marked(H.EMIL)
     else:
         e.mark(H.EMIL)
         assert "People" in j.why_not(card) and j.is_known(H.EMIL)
@@ -234,6 +234,8 @@ def test_somebody_met_in_the_people_part_and_the_journal(make, first):
             j.set(card, True)
     done, _backup = S.save(doc)
     assert known(body(doc))[H.EMIL] == 1 and not done.changes()
+    if first == "journal":
+        assert done.people.trust(emil).value == 50
 
 
 def test_everybody_met_with_every_other_part(make):
