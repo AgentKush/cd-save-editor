@@ -96,10 +96,19 @@ are left out unless these are set:
 
 ## Credits and licence
 
-MIT licence, see `LICENSE`. The app grew from the save editor that was built for
-the [Crimson Desert Ultimate Mods Manager](https://github.com/faisalkindi/CrimsonDesert-UltimateModsManager)
-(CDUMM) by faisalkindi, and uses its code to read the game's files. Everything
-else inside is listed in `THIRD-PARTY.md`.
+**The save editor is my own work.** I (AgentKush) wrote it: everything that
+reads and changes a save, all its pages, the look, and the reading of the game's
+tables. I first built it for the
+[Crimson Desert Ultimate Mods Manager](https://github.com/faisalkindi/CrimsonDesert-UltimateModsManager)
+(CDUMM) and took my code out of it to make this app. By the commit history,
+about 95 % of the lines here are mine.
+
+The other 5 % is code of CDUMM by faisalkindi and its contributors, used under
+the MIT licence: opening the game's archives (`src/cdse/archive`), finding the
+game (`storage/game_finder.py`), loading the languages, and the types of the
+game's tables (`semantic/pabgb_types.py`, in part). Thank you for those.
+
+MIT licence, see `LICENSE`. The libraries inside are listed in `THIRD-PARTY.md`.
 How a save is built up was learned from the notes in
 [crimson-desert-save-editor](https://github.com/geonuz/crimson-desert-save-editor)
 by geonuz (MIT); the code here is the app's own.

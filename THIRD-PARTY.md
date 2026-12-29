@@ -1,8 +1,9 @@
 # What this app is made of
 
-The app's own code is under the MIT licence (`LICENSE`). Most of it comes from
-the Crimson Desert Ultimate Mods Manager (CDUMM), copyright (c) 2026
-faisalkindi, also MIT. These parts have licences of their own; their texts are
+The app's own code is under the MIT licence (`LICENSE`) and was written by
+AgentKush. About 5 % of it is from the Crimson Desert Ultimate Mods Manager
+(CDUMM), copyright (c) 2026 faisalkindi, also MIT: see the end of `README.md`.
+These parts have licences of their own; their texts are
 in the folder `licenses`.
 
 | Part | Licence | Text |
