@@ -191,7 +191,7 @@ def test_what_isnt_found_is_never_named(make):
     p = make()
     said = all_of_it(p).replace("About A New Camp.", "")    # that is met
     for name in ("Trial", "Isle 11", "Feat", "Lynx", "Dog", "Pets", "Stew",
-                 "Deep Blue", "Permit", "Traitor", "A Clue", "Whale",
+                 "Deep Blue", "Permit", "A Clue", "Whale",
                  "About"):
         # The Abyss runs from the start here
         assert (name in said) == (name == "Isle 11"), name
@@ -808,6 +808,66 @@ def test_everything_at_once(make, asked):
     click(j._box_do)                                # Take it back
     assert not changes(p) and len(asked["asked"]) == 2
     assert j._box_do.text() == "Unlock everything"
+
+
+@pytest.fixture
+def anyway(monkeypatch):
+    """Answers the questions about doing the rest all the same."""
+    from cdse.gui.pages import bulk_dialogs as B
+    state = {"yes": True, "said": []}
+
+    def ask(box) -> bool:
+        state["said"].append("\n".join(
+            w.text() for w in box.findChildren(QLabel)))
+        assert box.yesButton.isEnabled()
+        return state["yes"]
+    for of in (B.KnowRestDialog, B.TileRestDialog):
+        monkeypatch.setattr(of, "exec", ask)
+    return state
+
+
+def test_the_rest_of_the_knowledge_anyway(make, asked, anyway):
+    p = make()
+    j = p._journal
+    j.show_tab("knowledge")
+    assert not j._rest_box.isHidden()
+    assert j._rest_do.text() == "Unlock anyway"
+    assert "nothing: 1." in j._rest_about.text()
+    anyway["yes"] = False
+    click(j._rest_do)
+    assert not changes(p)
+    [said] = anyway["said"]
+    assert "This unlocks 9 entries" in said and "may skip a step" in said
+    assert "Nobody has tried this in the game" in said and "backup" in said
+    assert "papers" not in said and "rematches" not in said
+    anyway["yes"] = True
+    click(j._rest_do)
+    assert changes(p) == ["Knowledge: 8 unlocked at once",
+                          "Knowledge: 1 unlocked anyway"]
+    assert j._rest_box.isHidden()
+    p._go_to(N.REST)
+    assert j._tab == "knowledge" and not j._path
+    click(j._box_do)                                # Take it back
+    assert not changes(p) and not j._rest_box.isHidden()
+
+
+def test_the_rest_of_the_challenges_anyway(make, anyway):
+    p = make()
+    j = p._journal
+    e = j._edits
+    e._tiles[Q.PLACE] = replace(
+        e.tile(Q.PLACE), gifts=(), play=J.OWN, lost=("A lamp",))
+    j.refresh()
+    assert not j._rest_box.isHidden()
+    assert j._rest_do.text() == "Complete anyway"
+    click(j._rest_do)
+    [said] = anyway["said"]
+    assert "You won't get these rewards: A lamp." in said
+    assert "Nobody has tried this in the game" in said
+    assert e.tile_state(e.tile(Q.PLACE)) == N.COMING
+    assert j._rest_box.isHidden() and len(changes(p)) == 1
+    click(j._all_do)                                # Take it back
+    assert not changes(p) and not j._rest_box.isHidden()
 
 
 def test_the_question(make, monkeypatch):

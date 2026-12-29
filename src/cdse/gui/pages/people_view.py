@@ -1345,6 +1345,10 @@ class PeopleView(QWidget):
             self._add(tr("save.people.no_trust_kept"), 14, "dim")
         elif any(not e.trust(c).why for c in cards):
             self._add(tr("save.people.only_this_one"), 12, "dim")
+            if any(e.trust(c).character.owned and
+                   e.trust(c).original < M.HIGH for c in cards):
+                self._add(tr("save.people.animal_untried", n=M.SAFE), 12,
+                          "dim")
         self._opens = QWidget()
         self._opens_col = QVBoxLayout(self._opens)
         self._opens_col.setContentsMargins(0, 0, 0, 0)

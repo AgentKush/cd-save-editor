@@ -86,19 +86,12 @@ _TEXTS = {"NOT_READ": "save.quests.not_read",
 NOT_READ: str
 DANGER: str
 UNSURE: str
-#: where the story stops for the player, by how many of the two quests he does
-#: himself have a name and how many are hidden: before a quest, and now
+#: where the story stops for the player, by how many quests he does himself:
+#: before a quest, and now
 _STOPS_AT = {
-    (1, 0): ("save.quests.story_stops_before",
-             "save.quests.story_stops_now"),
-    (0, 1): ("save.quests.story_stops_hidden_before",
-             "save.quests.story_stops_hidden_now"),
-    (2, 0): ("save.quests.story_stops_two_before",
-             "save.quests.story_stops_two_now"),
-    (1, 1): ("save.quests.story_stops_one_hidden_before",
-             "save.quests.story_stops_one_hidden_now"),
-    (0, 2): ("save.quests.story_stops_both_hidden_before",
-             "save.quests.story_stops_both_hidden_now")}
+    1: ("save.quests.story_stops_before", "save.quests.story_stops_now"),
+    2: ("save.quests.story_stops_two_before",
+        "save.quests.story_stops_two_now")}
 #: a completed quest in the list of changes, by whether it ends: nothing is
 #: added for it, some items are, more than those are, and only hidden ones are
 _COMPLETED = {
@@ -611,10 +604,6 @@ class QuestEdits:
         """What the player does himself instead of completing this one."""
         return tuple(dict.fromkeys((key, self._plays_another(key))))
 
-    def _has_name(self, key: int) -> bool:
-        """Whether a quest may be called by its name."""
-        return self.everything or self._quests.is_named(key)
-
     def _why_away(self, key: int) -> str:
         """Why a quest can't be completed without another character, or ""."""
         if self.danger:
@@ -622,22 +611,19 @@ class QuestEdits:
         if of := self._plays_another(key):
             if of == key:
                 return tr("save.quests.play_this")
-            return tr("save.quests.play_next", quest=self._name(of)) \
-                if self._has_name(of) else tr("save.quests.play_next_hidden")
+            return tr("save.quests.play_next", quest=self._name(of))
         if self.book.quests[key].story and (k := self._first_stop(key)):
             return self._why_behind(k)
         return ""
 
     def _why_behind(self, first: int, now: bool = False) -> str:
         n = self._to_play(first)
-        known = [self._name(k) for k in n if self._has_name(k)]
         # the first of two only starts the other one
         return sentences(
-            tr(_STOPS_AT[len(known), len(n) - len(known)][now],
-               **dict(zip(("quest", "second"), known))),
+            tr(_STOPS_AT[len(n)][now],
+               **dict(zip(("quest", "second"), map(self._name, n)))),
             tr("save.quests.play_there") if len(n) == 1 else
-            tr("save.quests.play_both", quest=self._name(n[1]))
-            if self._has_name(n[1]) else tr("save.quests.play_both_hidden"))
+            tr("save.quests.play_both", quest=self._name(n[1])))
 
     def _is_away_again(self, key: int) -> bool:
         """Whether the game would want another character at the start of a
@@ -706,13 +692,9 @@ class QuestEdits:
         givers, lost = self._givers_again({key})
         if lost:
             return tr("save.quests.giver_cant_reset",
-                      quest=self._name(lost[0])) \
-                if self._has_name(lost[0]) else \
-                tr("save.quests.giver_cant_reset_hidden")
+                      quest=self._name(lost[0]))
         for k in self._starved({key, *givers}):
-            return tr("save.quests.gives_on_load", quest=self._name(k)) \
-                if self._has_name(k) else \
-                tr("save.quests.gives_on_load_hidden")
+            return tr("save.quests.gives_on_load", quest=self._name(k))
         return ""
 
     def _why_not_again(self, key: int) -> str:
@@ -905,8 +887,7 @@ class QuestEdits:
         for k, bad in self._newly_short(p).items():
             item = self._item(bad.item)
             return tr("save.quests.takes_on_load", quest=self._name(k),
-                      item=item) if self._has_name(k) else \
-                tr("save.quests.takes_on_load_hidden", item=item)
+                      item=item)
         if not chosen:
             return "" if self._was_full or p.fits(bag) else \
                 tr("save.quests.before_no_room_reset") if again else \
@@ -1164,8 +1145,7 @@ class QuestEdits:
     # -- in words -------------------------------------------------------
 
     def _name(self, key: int) -> str:
-        return self.book.quests[key].title \
-            if self._has_name(key) else tr("save.quests.hidden_quest")
+        return self.book.quests[key].title
 
     def items_text(self, items: Mapping[int, int]) -> str:
         """"3 Iron Ore, 200 Copper"."""

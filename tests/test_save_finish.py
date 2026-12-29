@@ -246,10 +246,8 @@ def test_a_step_left_for_the_player_and_extra_goals(make):  # noqa: F811
         ["Prison Key", "600 Hernand contribution"], 0)
     w.everything = False
     doc.journal.set(finish(Q.FISH), True)
-    # not her name: nobody has met her
     assert [c.text for c in doc.changes()] == [
-        ("A quest you haven't met yet: its steps done, with what it needs "
-         "added")]
+        "The Lone Fisher: its steps done, with what it needs added"]
     was, now = body(doc), written(doc)
     new = changed_rows(was, now)
     # the one without a name stays open, the goal that gives something is
@@ -424,7 +422,7 @@ def test_many_are_one_line(make, monkeypatch):  # noqa: F811
         (f"{E.FINISH_WITH}|on",
          "Quests that go with another: 2 completed"),
         (f"{finish(Q.SIEGE)}|on",
-         "A quest you haven't met yet: completed")]
+         "The Traitor Falls: completed")]
     # without the one that gives what it takes it can't be
     doc.undo(f"{E.FINISH_WITH}|on")
     assert not doc.changes()

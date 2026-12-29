@@ -52,6 +52,11 @@ only there, or have a reward of their own that would be lost
 (``journal_tables`` tells them apart). None is completed with which the game
 would change to another character (``quest_guard``). The quests of the story
 and the factions are in ``quest_edits``.
+The player can have those that should be played completed all the same
+(``finish_sealed`` with ``anyway``), and what ``knowledge_rule`` holds back
+only so that nothing is missed (``add_all`` with it). Both are asked first and
+say what can go wrong. Even then nothing is done with which the game would
+change to another character, or that needs a DLC the player doesn't have.
 Nothing known is taken out and no level is raised. ``knowledge_rule`` says
 which knowledge is left alone, and why. The DLC's is added only to a save that
 may use the DLC. Knowledge has not been tried in the running game yet.
@@ -75,8 +80,11 @@ from cdse.engine.dlc_gate import DlcAccess
 from cdse.engine.game_data import BadValue
 from cdse.engine.knowledge_rule import (
     AHEAD,
+    ASKED,
     COUNTED,
+    PAPER,
     QUEST,
+    REMATCH,
     WAITED,
     Early,
     early,
@@ -86,17 +94,32 @@ from cdse.i18n import tr, trn
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ALL", "CARD", "CATCH_UP", "END", "KNOW", "MANY", "ON", "OPEN",
-           "QUEST_SLOTS", "READY", "SEALED", "TRACK", "JournalEdits",
-           "Sealed", "completed"]
+__all__ = [
+    "ALL",
+    "CARD",
+    "CATCH_UP",
+    "END",
+    "KNOW",
+    "MANY",
+    "ON",
+    "OPEN",
+    "QUEST_SLOTS",
+    "READY",
+    "REST",
+    "SEALED",
+    "TRACK",
+    "JournalEdits",
+    "Sealed",
+    "completed",
+]
 
 #: the first part of the Journal's cards in the save editor
 CARD = "journal/"
 #: the one setting of a card: it is there when the choice is made. Its value
-#: says whether the player made it, it came with knowledge that teaches it, or
-#: it was unlocked together with everything else
+#: says whether the player made it, it came with knowledge that teaches it,
+#: it was unlocked together with everything else, or with all that is held back
 ON = "on"
-_PICKED, _CAME_WITH, _WITH_ALL = 1, 2, 3
+_PICKED, _CAME_WITH, _WITH_ALL, _ANYWAY = 1, 2, 3, 4
 #: the setting of a tile that was chosen with many. It goes over the one
 #: above, until the tile is chosen by itself again. Its value is the card
 #: they were chosen on, 0 for all cards
@@ -113,6 +136,8 @@ CATCH_UP = f"{CARD}catchup"
 MANY = f"{CARD}many/"
 #: the same for all that was unlocked at once
 ALL = f"{MANY}all"
+#: and for what is held back and was unlocked all the same
+REST = f"{MANY}rest"
 #: from how many on they are together in the list of changes
 _MANY = 4
 
@@ -187,6 +212,9 @@ _PLAY = {
 #: what the rule can say of knowledge that was fine to add, once a quest is
 #: taken back or starts anew
 _BY_QUESTS = (QUEST, WAITED, AHEAD, COUNTED)
+#: what only is held back so that the player misses nothing, and can be added
+#: all the same when the player says so
+_HELD = (*_BY_QUESTS, ASKED, PAPER, REMATCH)
 
 
 def __getattr__(name: str) -> str:
@@ -226,6 +254,9 @@ class Sealed:
     #: how many without a sealed artifact are completed too, or could be
     plain: int = 0
     more: int = 0
+    #: how many that should be played are completed all the same, or could be
+    anyway: int = 0
+    rest: int = 0
     #: how many about an Abyss Cresset are completed too, or could be
     cressets: int = 0
     unlit: int = 0
@@ -435,7 +466,7 @@ class JournalEdits:
         state = self._state(tile.key)
         if state == _FINISHED:
             # the game never leaves a step open, so this was done here
-            return COMING if tile.plain and any(
+            return COMING if not tile.sealed and any(
                 self._state(s.key) != _FINISHED
                 for s in tile.steps if not s.optional) else DONE
         if state != _RUNS or not tile.steps:
@@ -467,7 +498,7 @@ class JournalEdits:
         """``DONE``, ``RUNNING`` or ``LOCKED``, with the changes."""
         card, was = self.chosen(tile), self.was(tile)
         now = self._state(step.key)
-        if tile.plain and COMING in (was, self.tile_state(tile)):
+        if not tile.sealed and COMING in (was, self.tile_state(tile)):
             return LOCKED if step.optional and now != _FINISHED else DONE
         if was == DONE or now == _FINISHED \
                 or card and step is tile.steps[0] \
@@ -518,8 +549,9 @@ class JournalEdits:
         bag = self._bag(False) if why else None
         return why if bag is None or bag.shut else tr(_FEW)
 
-    def _why_change(self, card: str) -> str:
-        """The same, but for the room in the bags."""
+    def _why_change(self, card: str, anyway: bool = False) -> str:
+        """The same, but for the room in the bags. ``anyway`` is for one that
+        should be played and is to be completed all the same."""
         tile = self._tiles.get(_number(card))
         if tile is None:
             return tr("save.quests.no_such_challenge")
@@ -529,7 +561,7 @@ class JournalEdits:
         if was == DONE:
             return tr("save.quests.challenge_finished")
         if not tile.sealed:
-            return self._why_plain(tile, was, card)
+            return self._why_plain(tile, was, card, anyway)
         if tile.sealed_item is None or not all(s.bare for s in tile.steps):
             return tr("save.quests.cant_open")
         if self._is_early(tile):
@@ -549,7 +581,15 @@ class JournalEdits:
         return "" if tile.sealed_item.key in self._held \
             else self._why_shut(_INVENTORY)
 
-    def _is_early(self, tile: J.Tile) -> bool:
+    def _can_rest(self, tile: J.Tile) -> bool:
+        """Whether a challenge that should be played can be completed all the
+        same: the app knows what it pays, and the game has steps to finish."""
+        return bool(tile.play) and not tile.sealed \
+            and tile.gifts is not None and any(
+                self._state(s.key) != _FINISHED
+                for s in tile.steps if not s.optional)
+
+    def _is_early(self, tile: J.Tile, anyway: bool = False) -> bool:
         """Whether nothing but that the game hasn't come to a tile yet keeps
         it from being changed."""
         was = self.was(tile)
@@ -561,7 +601,7 @@ class JournalEdits:
                     was == ABSENT or was == LOCKED and self._state(
                         tile.steps[0].key) != _RUNS
                     or self._quests.get(self.card_of[tile.key].key) != _RUNS)
-        return not tile.play and was != COMING and (
+        return (anyway or not tile.play) and was != COMING and (
             was == ABSENT
             or self._quests.get(self.card_of[tile.key].key) != _RUNS)
 
@@ -570,13 +610,14 @@ class JournalEdits:
         return tr("save.quests.ends_on_load_reward") if tile.rewards \
             else tr("save.quests.ends_on_load")
 
-    def _why_plain(self, tile: J.Tile, was: str, card: str) -> str:
+    def _why_plain(self, tile: J.Tile, was: str, card: str,
+                   anyway: bool = False) -> str:
         """The same for a tile that isn't sealed."""
-        if tile.play:
-            return tr(_PLAY[tile.play][1])
         if was == COMING:
             return self._on_load(tile)
-        if self._is_early(tile):
+        if tile.play and not (anyway and self._can_rest(tile)):
+            return tr(_PLAY[tile.play][1])
+        if self._is_early(tile, anyway):
             return tr(_EARLY)
         if not card.startswith(END):
             return tr("save.quests.not_sealed")
@@ -695,7 +736,8 @@ class JournalEdits:
             return None
         takes, gives = self.work.still_moves()
         return takes, gives | {
-            thing.key for t in self._tiles.values() if self.was(t) != DONE
+            thing.key for t in self._tiles.values()
+            if self.was(t) != DONE and (t.sealed or not t.play)
             for thing, _n in t.gifts or ()}
 
     def pay_slots(self) -> int:
@@ -773,14 +815,17 @@ class JournalEdits:
 
     def finish_sealed(self, card: int = 0, end: bool = True,
                       more: bool = False, keep: bool = False,
-                      cressets: bool = False) -> Sealed:
+                      cressets: bool = False, anyway: bool = False) -> Sealed:
         """Complete every sealed challenge there is, or those of one card,
         as far as their rewards have room in the bag. Without ``end`` they are
         only made ready to finish, which is also done for those that the app
         can't have completed. With ``more`` those that aren't sealed are
         completed too, where the game can be left to do it, and with
         ``cressets`` those about an Abyss Cresset, after all the others, so
-        they never take the room of one. It is one change,
+        they never take the room of one. With ``anyway`` those that should be
+        played are completed last of all, whatever is missed: only what the
+        game hasn't come to and what could keep the save from loading is
+        left. It is one change,
         in place of an earlier one for the same card or of any for all cards,
         and goes over what was chosen for a tile by itself. What was made
         ready before and has no room now stays ready. With ``keep`` those that
@@ -790,7 +835,8 @@ class JournalEdits:
             raise BadValue(self.quests_note)
         tiles = sorted((t for k, t in self._tiles.items()
                         if card in (0, self.card_of[k].key)),
-                       key=lambda t: t.cresset)
+                       key=lambda t: (not t.sealed and bool(t.play),
+                                      t.cresset))
         for at in [at for at, v in self._edits.items()
                    if at[1] == _WITH_CARD and card in (0, v)
                    and not (end and at[0].startswith(READY))
@@ -808,14 +854,17 @@ class JournalEdits:
         other: Counter[str] = Counter()
         full: list[J.Tile] = []
         for t in tiles:
-            now = self.tile_state(t)
+            now, held = self.tile_state(t), not t.sealed and bool(t.play)
+            loose = not t.sealed            # the game can be left to finish it
             if now == DONE:
                 n["done"] += 1
-            elif not t.sealed and not t.plain:
-                n["play"] += 1
-            elif t.plain and now != COMING \
-                    and (why := self._why_change(f"{END}{t.key}")):
-                if self._is_early(t):
+            elif held and now != COMING and not (
+                    anyway and self._can_rest(t)):
+                n["rest" if self._can_rest(t) and not self._why_change(
+                    f"{END}{t.key}", True) else "play"] += 1
+            elif loose and now != COMING \
+                    and (why := self._why_change(f"{END}{t.key}", held)):
+                if self._is_early(t, held):
                     n["early"] += 1
                 else:
                     other[why] += 1
@@ -824,15 +873,16 @@ class JournalEdits:
                 n["unlit" if t.cresset else "more"] += 1
             elif now == COMING or now == WAITING and not end:
                 n["there"] += 1
-            elif t.plain and not t.gifts:       # it needs no room
+            elif loose and not t.gifts:         # it needs no room
                 to_come.append(t)
                 choose(END, t)
                 n["ended"] += 1
-                n["cressets" if t.cresset else "plain"] += 1
-            elif t.plain and bag is None:
+                n["anyway" if held else
+                  "cressets" if t.cresset else "plain"] += 1
+            elif loose and bag is None:
                 other[tr(_BAG_FIRST)] += 1
-            elif (end or t.plain) and bag is not None \
-                    and not self._why_change(f"{END}{t.key}"):
+            elif (end or loose) and bag is not None \
+                    and not self._why_change(f"{END}{t.key}", held):
                 if self._quest_slots((t,)) and self._quest_items(
                         t, plan, [*to_come, t]) > QUEST_SLOTS:
                     other[tr(_NO_ITEMS)] += 1
@@ -840,8 +890,9 @@ class JournalEdits:
                     to_come.append(t)
                     choose(END, t)
                     n["ended"] += 1
+                    n["anyway"] += held
                     n["plain"] += t.plain and not t.cresset
-                    n["cressets"] += t.cresset
+                    n["cressets"] += t.cresset and not held
                 else:
                     full.append(t)
                     n["kept"] += now == WAITING
@@ -885,15 +936,35 @@ class JournalEdits:
             if n + plan.new_things >= bag.numbers else ""
 
     def look_ahead(self, card: int = 0, end: bool = True,
-                   more: bool = False, cressets: bool = False) -> Sealed:
+                   more: bool = False, cressets: bool = False,
+                   keep: bool = False, anyway: bool = False) -> Sealed:
         """What :meth:`finish_sealed` would do, without doing it."""
         # the quests go by the same edits, so they are put back into them
         mine = dict(self._edits)
         try:
-            return self.finish_sealed(card, end, more, cressets=cressets)
+            return self.finish_sealed(card, end, more, keep, cressets,
+                                      anyway)
         finally:
             self._edits.clear()
             self._edits.update(mine)
+
+    def rest_of(self, card: int = 0) -> tuple[Sealed, list[J.Tile]]:
+        """What :meth:`finish_rest` would do, and those of them that should be
+        played."""
+        mine, was = dict(self._edits), completed(self._edits)
+        try:
+            got = self.finish_rest(card)
+            new = completed(self._edits) - was
+        finally:
+            self._edits.clear()
+            self._edits.update(mine)
+        return got, [t for k, t in self._tiles.items()
+                     if k in new and not t.sealed and t.play]
+
+    def finish_rest(self, card: int = 0) -> Sealed:
+        """Complete all there is, also what should be played."""
+        return self.finish_sealed(card, more=True, keep=True, cressets=True,
+                                  anyway=True)
 
     def has_sealed(self, card: int = 0) -> bool:
         """Whether many were chosen at once, on a card or on all."""
@@ -951,8 +1022,9 @@ class JournalEdits:
             return out
         edits = self._edits if edits is None else edits
         knows = self._known | self._learned(edits) | self.learned(edits)
+        ended = completed(edits)            # the game finishes theirs
         for t in self._tiles.values():
-            if t.dlc or self.card_of[t.key].name != J.ABYSS \
+            if t.key in ended or t.dlc or self.card_of[t.key].name != J.ABYSS \
                     or self._state(t.key) != _RUNS:
                 continue
             left = {s.key for s in t.steps
@@ -1055,6 +1127,26 @@ class JournalEdits:
                 if not self.is_known(k)
                 and not (r := self.rule(k)).why and not r.alone]
 
+    def held_back(self, group: int = 0) -> list[int]:
+        """What isn't added with all of a group, or for 0 with all there is,
+        but only so that the player misses nothing."""
+        def held(k: int) -> bool:
+            r = self.rule(k)
+            return r.about in _HELD if r.why else r.alone
+
+        def fits(k: int) -> bool:
+            return held(k) and all(
+                self.is_known(p) or not self.rule(p).why or held(p)
+                for p in self.book.entries[k].partners)
+        return [k for k in dict.fromkeys(
+            k for g in self.groups_of(group) for k in self.entries_in(g))
+            if self.in_game(k) and not self.is_known(k) and fits(k)]
+
+    def held_for(self, group: int = 0) -> Counter[str]:
+        """What :meth:`held_back` gives, counted by what it is held back
+        for: the names in ``knowledge_rule``."""
+        return Counter(self.rule(k).about for k in self.held_back(group))
+
     def left(self, group: int = 0) -> list[tuple[int, str, bool]]:
         """What isn't known and isn't added with all of a group: how many,
         why, and whether each can be added alone; the most first."""
@@ -1135,7 +1227,9 @@ class JournalEdits:
         if card.startswith(MANY):
             for c, how in [(c, v) for (c, _on), v in self._edits.items()
                            if c.startswith(KNOW)]:
-                if how == _WITH_ALL if card == ALL else how != _WITH_ALL \
+                if how == (_WITH_ALL if card == ALL else _ANYWAY) \
+                        if card in (ALL, REST) \
+                        else how not in (_WITH_ALL, _ANYWAY) \
                         and self._top.get(_number(c), 0) == _number(card):
                     self._drop(c)
             return
@@ -1163,10 +1257,15 @@ class JournalEdits:
                                 for k in self._teachers[p]):
                 self._drop(f"{KNOW}{p}")
 
-    def add_all(self, group: int = 0) -> int:
-        """Add what can be added in a group, or for 0 in all of them. Gives
-        how many more are known then."""
+    def add_all(self, group: int = 0, anyway: bool = False) -> int:
+        """Add what can be added in a group, or for 0 in all of them, and
+        with ``anyway`` what is held back too. Gives how many more are known
+        then."""
         before = len(self._edits)
+        for k in self.held_back(group) if anyway else ():
+            for new in (k, *self.book.entries[k].partners):
+                if not self.is_known(new):
+                    self._edits[f"{KNOW}{new}", ON] = _ANYWAY
         for k in self.can_add(group):
             for new in (k, *self.book.entries[k].partners):
                 # all of them were asked for, also one that another brings
@@ -1193,7 +1292,8 @@ class JournalEdits:
         for were taken back. Gives how much knowledge went."""
         had, book = self.learned(self._edits), self.book
         for k in had:
-            if (k in book.wanted or k in book.counts
+            if self._edits[f"{KNOW}{k}", ON] != _ANYWAY and (
+                    k in book.wanted or k in book.counts
                     or book.entries[k].kind == J.QUEST) and early(
                         book, k, None if self.quests_note else
                         lambda s: self.planned(s, self._state(s)),
@@ -1207,8 +1307,9 @@ class JournalEdits:
         """The changes, a card and a sentence each. Many entries of one
         first-page group are one of them, and so is all that was unlocked at
         once, and the challenges that were chosen together."""
-        at = {f"{KNOW}{k}": ALL if self._edits[f"{KNOW}{k}", ON] == _WITH_ALL
-              else f"{MANY}{self._top.get(k, 0)}"
+        at = {f"{KNOW}{k}": {_WITH_ALL: ALL, _ANYWAY: REST}.get(
+                  self._edits[f"{KNOW}{k}", ON],
+                  f"{MANY}{self._top.get(k, 0)}")
               for k in self.learned(self._edits)}
         known = Counter(at.values())
         out: dict[str, str] = {}
@@ -1225,6 +1326,9 @@ class JournalEdits:
             many = at.get(card)
             if many == ALL:
                 out[ALL] = trn("save.quests.line_knowledge_all", known[ALL])
+            elif many == REST:
+                out[REST] = tr("save.quests.line_knowledge_rest",
+                               n=f"{known[REST]:,}")
             elif many and known[many] >= _MANY:
                 g = self.book.groups.get(_number(many))
                 n = f"{known[many]:,}"

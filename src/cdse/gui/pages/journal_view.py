@@ -413,6 +413,9 @@ class JournalView(QWidget):
         #: the same for completing challenges, of all cards or of one
         self._all_box, self._all_title, self._all_text, self._all_do = \
             self._build_box(self._on_sealed)
+        #: and for what should be played or found, all the same
+        self._rest_box, self._rest_title, self._rest_about, self._rest_do = \
+            self._build_box(self._on_rest)
         self.board = Board()
         self.board.chosen.connect(self._on_card)
         self.board.act.connect(self._on_act)
@@ -426,6 +429,7 @@ class JournalView(QWidget):
         # What can be done to all comes first, so that nobody misses it
         rows.addWidget(self._all_box)
         rows.addWidget(self._box)
+        rows.addWidget(self._rest_box)
         rows.addWidget(self._about)
         rows.addWidget(self.board)
         self._rest = self._label("", 13, "dim")
@@ -923,21 +927,21 @@ class JournalView(QWidget):
     def _on_complete(self, key: int) -> None:
         w, page = self._edits.work, self.quests
         self._ask_quests(
-            FinishDialog(w, key, page.name, page.named, self._family,
+            FinishDialog(w, key, page.name, page.is_open, self._family,
                          self.window(), self._leaves),
             lambda box: w.finish(key, box.more))
 
     def _on_restart(self, key: int) -> None:
         w, page = self._edits.work, self.quests
         self._ask_quests(
-            ResetDialog(w, key, page.name, page.named, self._family,
+            ResetDialog(w, key, page.name, page.is_open, self._family,
                         self.window()),
             lambda box: w.restart(key, box.more))
 
     def _on_complete_all(self) -> None:
         w, page = self._edits.work, self.quests
         self._ask_quests(
-            AllDialog(w, page.name, page.named, self._family, self.window(),
+            AllDialog(w, page.name, page.is_open, self._family, self.window(),
                       self._help_out, self._leaves),
             lambda box: w.finish_all(box.got))
 
@@ -1044,6 +1048,7 @@ class JournalView(QWidget):
         self._about.setVisible(not inside)
         self._show_sealed(bool(text))
         self._show_box(bool(text))
+        self._show_rest(bool(text))
         if self._picked and self.board.find(*self._picked) is None:
             self._picked = None
         if self._picked is None and inside:
@@ -1471,6 +1476,51 @@ class JournalView(QWidget):
         self._box_do.setVisible(bool(do))
         self._box.setVisible(bool(title))
 
+    def _show_rest(self, searching: bool) -> None:
+        """Offer what is held back all the same."""
+        e, tiles = self._edits, self._tab == CHALLENGES
+        if searching:
+            n = 0
+        elif tiles:
+            n = 0 if e.quests_note else e.look_ahead(
+                self._card, keep=True).rest
+        else:
+            n = 0 if e.knowledge_note else len(
+                e.held_back(self._path[-1] if self._path else 0))
+        if n:
+            title, about, do = (
+                "save.journalui.rest_tiles", "save.journalui.rest_tiles_about",
+                "save.journalui.rest_tiles_do") if tiles else (
+                "save.journalui.rest_know", "save.journalui.rest_know_about",
+                "save.journalui.rest_know_do")
+            self._rest_title.setText(tr(title))
+            self._rest_about.setText(" ".join((
+                tr(about, n=f"{n:,}"), tr("save.journalui.asks_first"))))
+            self._rest_do.setText(tr(do))
+        elif self._rest_do.hasFocus():
+            self._tabs[self._tab].setFocus()
+        self._rest_box.setVisible(bool(n))
+
+    def _on_rest(self) -> None:
+        from cdse.gui.pages.bulk_dialogs import KnowRestDialog, TileRestDialog
+        e, card = self._edits, self._card
+        group = self._path[-1] if self._path else 0
+        tiles = self._tab == CHALLENGES
+        box = TileRestDialog(e, card, self._family, self.window(),
+                             self._leaves) if tiles else \
+            KnowRestDialog(e, group, self._family, self.window())
+        try:
+            if not box.exec():
+                return
+            if tiles:
+                if self._do_it(lambda: e.finish_rest(card)):
+                    self.told.emit(tr("save.journalui.added"))
+            else:
+                self._do_it(lambda: e.add_all(group, anyway=True))
+            self._scroll.verticalScrollBar().setValue(0)
+        finally:
+            box.deleteLater()
+
     def _on_box(self) -> None:
         if self._box_is == N.CATCH_UP:
             self._do_it(lambda: self._edits.set(
@@ -1752,7 +1802,8 @@ class JournalView(QWidget):
             self._card, self._picked = e.card_of[key].key, (TILE, key)
         elif card.startswith(N.MANY) and e.book.entries:
             self._start_page(KNOWLEDGE)
-            self._path = self._groups_of(key) if card != N.ALL else []
+            self._path = self._groups_of(key) \
+                if card not in (N.ALL, N.REST) else []
         elif card.startswith(N.KNOW) and key in (e.book.entries or {}):
             self._start_page(KNOWLEDGE)
             self._path = self._groups_of(e.book.entries[key].group)

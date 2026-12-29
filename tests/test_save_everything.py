@@ -479,7 +479,6 @@ def test_the_steps_say_what_to_do_next():
     assert len(got) == 5 and "Save" in got[0] and "Load the save" in got[1]
     assert "3 more quests and challenges wait" in got[2] and "9 slots" in \
         got[2]
-    assert "\u201c" not in got[3]           # no name before he comes to it
     named = steps_for(fake(quests=Preview(play=(7,))), lambda _k: "The Duel")
     assert "\u201cThe Duel\u201d" in named[0]
     first = steps_for(fake(waiting=1, new=True), lambda _k: "")
@@ -498,9 +497,6 @@ def test_of_two_quests_only_the_second_plays_another():
     from cdse.gui.pages.everything_view import steps_for
     pair = fake(quests=Preview(play=(7, 8)))
     names = {7: "The Duel", 8: "The Fall"}
-    said = steps_for(pair, lambda k: names[k] * (k == 7))[0]
-    assert "\u201cThe Duel\u201d and the quest right after it" in said
-    assert "another character in the second one, so do both" in said
     said = steps_for(pair, names.get)[0]
     assert "another character in \u201cThe Fall\u201d, so do both" in said
 

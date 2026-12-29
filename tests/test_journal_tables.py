@@ -506,7 +506,7 @@ def test_what_a_sealed_challenge_pays(made_up, said, kind, got):
         "m0"] = kind
     one, other = J.load_journal(made_up).base[0].cards[0].tiles
     assert (one.gifts and [(x.key, n) for x, n in one.gifts]) == got
-    assert other.gifts is None              # it isn't sealed
+    assert not other.sealed
 
 
 @pytest.mark.parametrize("change", [
@@ -560,11 +560,10 @@ def test_what_can_be_done_without_an_artifact(
                                                 "m1": [1]}}]
     t = _tile(J.load_journal(made_up))
     assert (t.play, t.plain, t.sealed) == (play, not play, False)
-    if play:
-        assert t.gifts is None
-    else:
-        assert [(x.key, n) for x, n in t.gifts] == (
-            [(5, 2)] if pays == _COIN else [])
+    # what isn't known can't have room
+    assert (t.gifts is None) == (b"Other" in pays)
+    assert [(x.key, n) for x, n in t.gifts or ()] == (
+        [(5, 2)] if pays == _COIN else [])
 
 
 def _result(does: int, *marks: int) -> dict:
@@ -615,8 +614,11 @@ def test_a_cressets_challenge(made_up, step, tile, pays, play):
     t = _tile(J.load_journal(made_up))
     assert (t.play, t.plain, t.cresset, t.sealed) == (
         play, not play, True, False)
-    want = None if play else [(6, 1)] if b"Memory" in pays else [(5, 2)]
-    assert (t.gifts and [(x.key, n) for x, n in t.gifts][:1]) == want
+    # one that should be played has room for its things too
+    want = [(6, 1)] if b"Memory" in pays else [(5, 2)] if b"Coin" in pays \
+        else []
+    assert [(x.key, n) for x, n in t.gifts][:1] == want
+    assert bool(t.lost) == (play == J.OWN)
 
 
 def test_a_later_step_of_a_cresset_starts_no_scene(made_up):
@@ -663,7 +665,8 @@ def test_the_games_challenges(real):
         "": 35, J.ANIMAL: 4, J.UNSURE: 10}
     assert [bool(t.gifts) for t in free if t.plain and not t.cresset] \
         == [False] * 35 + [True] * 6
-    assert all(t.gifts is None for t in free if t.play)
+    assert all(t.gifts is not None for t in free if t.play)
+    assert all(bool(t.lost) == (t.play == J.OWN) for t in tiles)
     # each has an item of its own, and no step of one pays or plays
     assert len({t.sealed_item.key for t in sealed}) == 159
     assert all(s.bare for t in sealed for s in t.steps)

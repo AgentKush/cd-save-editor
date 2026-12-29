@@ -32,9 +32,10 @@ from tests.test_save_quests import alert
 
 pytestmark = pytest.mark.save_editor
 
-NEW = ("Traitor", "Storm the gate", "Break the gate", "Reward",
-       "Meet the guild", "Knock", "Lone Fisher", "Catch a fish",
-       "Cast the line", "Leave the hills", "Walk to the city")
+#: the steps of quests that haven't started. The quests have their names
+NEW = ("Storm the gate", "Break the gate", "Meet the guild", "Knock",
+       "Catch a fish", "Cast the line", "Leave the hills",
+       "Walk to the city")
 
 
 def opened(make, tab="main", **how):  # noqa: F811
@@ -83,11 +84,11 @@ def test_it_starts_at_the_quest_that_goes_on(make):  # noqa: F811
     # nothing offers more than this
     assert {b.text() for b in q._scroll.findChildren(QPushButton)
             if b.isVisibleTo(q)} == {
-                "Track this", "Ambush", "Not met yet", "Complete quest",
+                "Track this", "Ambush", "The Traitor Falls", "Complete quest",
                 "Reset quest"}
 
 
-def test_what_isnt_met_isnt_named(make):  # noqa: F811
+def test_a_quest_that_hasnt_started_has_only_its_name(make):  # noqa: F811
     p, q = opened(make)
     for tab in ("main", "faction"):
         p._journal.show_tab(tab)
@@ -100,15 +101,19 @@ def test_what_isnt_met_isnt_named(make):  # noqa: F811
                 assert not [w for w in NEW if w in said], key
                 assert "Lone" not in q.photo.name
     p._journal._search.setText("traitor")
-    wait(lambda: "Nothing you have met" in q.much.text())
+    wait(lambda: "The Traitor Falls" in painted(q))
     p._journal._search.setText("")
-    # the switch names all of it
+    p._journal.show_tab("main")
+    q.tree.pick(Q.SIEGE)
+    assert "The Traitor Falls" in painted(q)
+    assert "Not started" in seen(q.panel)
+    # the switch shows all of it
     click(p._journal._switch)
     p._journal.show_tab("main")
     q.tree.pick(Q.SIEGE)
     assert "The Traitor Falls" in painted(q)
     said = seen(q.panel)
-    assert "Storm the gate" in said and "Not met yet" in said
+    assert "Storm the gate" in said and "Not started" in said
     assert "Track this" not in said
 
 
@@ -323,7 +328,7 @@ def test_clicks_and_keys_choose(make):  # noqa: F811
     QTest.keyClick(q.tree, Qt.Key.Key_Down)
     QTest.keyClick(q.tree, Qt.Key.Key_Down)
     assert q.chosen == Q.SIEGE
-    assert q.tree.accessibleName().startswith("Quests, Not met yet")
+    assert q.tree.accessibleName().startswith("Quests, The Traitor Falls")
     for zoom in (1.0, .4, .1):
         q.tree.zoom = zoom
         assert not q.tree.grab().isNull()

@@ -316,8 +316,8 @@ def test_the_others(make):
     QTest.keyClick(v._boxes[0].number, Qt.Key.Key_Return)
     assert v.edits.trust(f"{W.CARD}n3").value == 60
     v.show_person(one(P.HORSE))
-    assert "Pets and mounts" in panel(v)
-    assert not v._boxes[0].number.isEnabled()
+    assert "set 99 and earn the last point in the game" in panel(v)
+    assert v._boxes[0].number.isEnabled()
 
 
 # ── marking somebody as met ────────────────────────────────────────────
@@ -495,7 +495,7 @@ def test_trust_with_everybody(make, monkeypatch):
     assert not p._doc.changes() and "will go up:" in said[0]
     assert "still owe you a thank-you gift" in said[0]
     assert "2 who still owe you a gift to 99" in said[0]
-    assert "1 pets and mounts" in said[0] and "running game" in said[0]
+    assert "pets and mounts" not in said[0] and "running game" in said[0]
     assert "marked as met" not in said[0] and "Doris" not in said[0]
     said = ask_trust(monkeypatch, full=1, unmet=True)
     click(most)

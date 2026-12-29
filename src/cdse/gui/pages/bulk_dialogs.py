@@ -6,11 +6,14 @@ They look like the Journal's questions about quests (``quest_dialogs``).
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from functools import reduce
 
 from PySide6.QtWidgets import QButtonGroup, QWidget
 
+from cdse.engine import journal_tables as J
+from cdse.engine import knowledge_rule as R
 from cdse.engine import save_camp as C
 from cdse.engine import save_everything as E
 from cdse.engine import save_journal as N
@@ -18,12 +21,26 @@ from cdse.engine import save_people as M
 from cdse.engine import skill_tree as T
 from cdse.engine.quest_finish import Space
 from cdse.engine.save_editor import OpenSave
-from cdse.gui.pages.quest_dialogs import UNTRIED, Leaves, _Ask, _clear
+from cdse.gui.pages.quest_dialogs import (
+    UNTRIED,
+    Leaves,
+    _Ask,
+    _clear,
+    comma_list,
+)
 from cdse.gui.pages.world_map_view import _Check
 from cdse.i18n import tr, trn
 
-__all__ = ["CRESSETS", "CampDialog", "ResearchDialog", "RoomDialog", "SealedDialog",
-           "TrustDialog"]
+__all__ = [
+    "CRESSETS",
+    "CampDialog",
+    "KnowRestDialog",
+    "ResearchDialog",
+    "RoomDialog",
+    "SealedDialog",
+    "TileRestDialog",
+    "TrustDialog",
+]
 
 
 class _Bulk(_Ask):
@@ -268,6 +285,75 @@ class CampDialog(_Bulk):
         self._point(tr("save.all.smaller_jobs"))
         if self._not_me is not None:
             self._say(tr("save.all.smaller_yours"), "gold")
+
+
+class KnowRestDialog(_Bulk):
+    """Whether what is held back of the knowledge is unlocked all the same."""
+
+    _LAST = "save.all.rest_untried"
+
+    def __init__(self, journal: N.JournalEdits, group: int, family: str,
+                 parent: QWidget):
+        super().__init__(tr("save.all.rest_know_title"),
+                         tr("save.journalui.rest_know_do"), family, parent)
+        self._col.addLayout(self._said)
+        self._col.addStretch(1)
+        why, keys = journal.held_for(group), journal.held_back(group)
+        easy = journal.can_add(group)
+        self._say(trn("save.journalui.unlock_what", len(
+            {*keys, *easy})), "gold")
+        papers, bosses = why.pop(R.PAPER, 0), why.pop(R.REMATCH, 0)
+        if n := why.total():
+            self._point(tr("save.all.rest_know_quests", n=f"{n:,}"))
+        if papers:
+            self._point(tr("save.all.rest_know_papers", n=f"{papers:,}"))
+        if bosses:
+            self._point(tr("save.all.rest_know_bosses", n=f"{bosses:,}"))
+        if note := journal.group_note((*keys, *easy)):
+            self._say(note)
+        self._end_with("" if keys else tr("save.all.ask_nothing"))
+
+
+#: what goes wrong with a challenge that is completed without playing it
+_RESTS = {J.PLACE: "save.all.rest_place", J.ANIMAL: "save.all.rest_animal",
+          J.UNSURE: "save.all.rest_unsure"}
+
+
+class TileRestDialog(_Bulk):
+    """Whether the challenges that should be played, of one card or for 0 of
+    all, are completed all the same, with all others."""
+
+    _LAST = "save.all.rest_untried"
+
+    def __init__(self, journal: N.JournalEdits, card: int, family: str,
+                 parent: QWidget, leaves: Leaves = lambda _n: []):
+        super().__init__(tr("save.all.rest_tiles_title"),
+                         tr("save.journalui.rest_tiles_do"), family, parent)
+        self._col.addLayout(self._said)
+        self._col.addStretch(1)
+        got, held = journal.rest_of(card)
+        self._say(trn("save.all.will_complete", got.ended), "gold", 16)
+        if not self._room_from(got.space, leaves(got.space.moves)) \
+                and got.slots:
+            self._point(trn("save.all.slots_needed", got.slots))
+        for kind, key in _RESTS.items():
+            if n := sum(t.play == kind for t in held):
+                self._point(tr(key, n=f"{n:,}"))
+        lost = Counter(x for t in held for x in t.lost)
+        if lost:
+            self._point(tr("save.all.rest_lost", items=comma_list(
+                k if n == 1 else f"{k} ({n:,})" for k, n in lost.items())))
+        if got.cressets:
+            self._point(tr(CRESSETS))
+        self._point(tr("save.all.sealed_achievements"))
+        if got.early:
+            self._point(trn("save.journalui.left_early", got.early))
+        if got.full:
+            self._say(f"{trn('save.all.no_room_out', got.full)} "
+                      f"{_to_complete(got)}", "gold")
+        self._end_with("" if got.ended else tr(
+            "save.all.sealed_bag_full" if got.full else
+            "save.all.ask_nothing"))
 
 
 class SealedDialog(_Bulk):

@@ -148,12 +148,15 @@ class Tile:
     #: how that item is added, None when the app can't tell which it is
     sealed_item: I.Offer | None = None
     #: the things it pays and how many of each, for the bag or, for a Cresset,
-    #: for the quest items too; None when the app can't tell or it has to be
-    #: played
+    #: for the quest items too; None when the app can't tell. Of one that has
+    #: to be played only the things that can be told, and None when one of them
+    #: came with the preorder
     gifts: tuple[tuple[Thing, int], ...] | None = None
     #: why it has to be played, one of the kinds above, or "" when the game
     #: can be left to finish it. For one that isn't sealed.
     play: str = UNSURE
+    #: what the game doesn't pay when it is completed here all the same
+    lost: tuple[str, ...] = ()
     #: it is about an Abyss Cresset, whose puzzle stays as it is in the world
     cresset: bool = False
 
@@ -427,8 +430,10 @@ class _Challenges:
                 for text in self._pays(x, dlc))), only_dlc, bool(item),
             I.sealed_offer(load.catalog, found, only_dlc)
             if self._is_for(found, key, only_dlc) else None,
-            self._gifts((r, *parts), dlc) if item else None if play
-            else self._gifts(parts, dlc, cresset) or (), play, cresset)
+            self._gifts((r, *parts), dlc) if item else
+            self._things(parts, dlc) if play
+            else self._gifts(parts, dlc, cresset) or (), play,
+            tuple(self._pays(r, dlc)) if play == OWN else (), cresset)
 
     @staticmethod
     def _waits(steps: list[dict]) -> set[int]:
@@ -586,6 +591,37 @@ class _Challenges:
                     return None
                 out.append((Thing(key, bag, stack, offer, gift, ours),
                             int(n[0]) if n else 1))
+        return tuple(out)
+
+    def _things(self, records: Iterable[dict], dlc: bool
+                ) -> tuple[tuple[Thing, int], ...] | None:
+        """The things among what these pay, whatever else they do, so that
+        there can be room for them. None with one that isn't known or came
+        with the preorder."""
+        out: list[tuple[Thing, int]] = []
+        catalog = self.load.catalog
+        for x in (x["m0"] for r in records for x in r["_resultDataList"]):
+            d = self._of(self.drops, x["m2"], ("_originalString",), dlc) \
+                if x["m0"] == GIVES else None
+            said = _bytes(d["_originalString"]).decode("utf-8", "replace") \
+                if d else ""
+            for what, of in _CALL.findall(said):
+                name, *n = (s.strip() for s in of.split(","))
+                key = self.items.get(name.lower())
+                if what != "Item":
+                    continue
+                if not key:
+                    return None
+                ours = I.comes_with_dlc(catalog, key)
+                try:
+                    r = I._fields(catalog, key, ("_isPreorderItem",), ours)
+                    bag, stack, offer, gift = I.handed(catalog, key, ours)
+                except MakerError:
+                    return None
+                if not r or r["_isPreorderItem"]:
+                    return None
+                out.append((Thing(key, bag, stack, offer, gift, ours),
+                            int(n[0]) if n and n[0].isdigit() else 1))
         return tuple(out)
 
     def _pays(self, r: dict, dlc: bool) -> Iterator[str]:

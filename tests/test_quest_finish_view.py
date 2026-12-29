@@ -156,12 +156,12 @@ def test_after_saving_it_says_what_the_game_does(make, answer):  # noqa: F811
     assert q.much.text().endswith(" done, 1 more completed here")
 
 
-def test_what_isnt_met_isnt_named(make, answer):  # noqa: F811
+def test_steps_that_havent_come_arent_named(make, answer):  # noqa: F811
     said = answer(lambda _box: False)
     p, q = opened(make)
     q.go(Q.SIEGE)
     click(q.finish)
-    assert "Complete this quest?" in said[-1]
+    assert "Complete The Traitor Falls?" in said[-1]
     assert "Also complete the quest before it: A New Camp" in said[-1]
     assert "places you would have freed" in said[-1]
     q.go(Q.FISH)
@@ -231,18 +231,13 @@ def test_saving_names_only_what_was_completed(make, answer):  # noqa: F811
     assert q.much.text().endswith(" more completed here")
 
 
-def test_the_switch_names_the_changes(make, answer):  # noqa: F811
+def test_the_changes_name_the_quest(make, answer):  # noqa: F811
     answer()
     p, q = opened(make)
     q.go(Q.SIEGE)
     click(q.finish)
     click(p._see)
-    assert "The Traitor Falls" not in seen(p._changes)
-    click(p._journal._switch)
     assert "The Traitor Falls: completed" in seen(p._changes)
-    p._journal.show_tab("challenges")
-    click(p._journal._switch)
-    assert "The Traitor Falls" not in seen(p._changes)
 
 
 def test_a_reset_that_takes_another_along(make, answer):  # noqa: F811
@@ -464,15 +459,10 @@ def test_main_quests_that_have_to_be_played(make, answer, scene):  # noqa: F811
     p, q = opened(make)
     click(q.all)
     assert "Main quests: up to A New Camp. After that comes" in said[0]
-    assert "1 you haven't met yet" in said[0]
+    assert "After that comes The Traitor Falls." in said[0]
     assert "save, load the save in the game, play" in said[0]
-    assert "The Traitor Falls" not in said[0]
     assert "leaves main quests in which you play another character to " \
         "you" in said[0]
-    p.discard()
-    click(p._journal._switch)
-    click(q.all)
-    assert "After that comes The Traitor Falls." in said[1]
     p.discard()
     q.go(Q.SIEGE)
     assert not q.finish.isEnabled()
@@ -490,9 +480,10 @@ def test_only_main_quests_that_have_to_be_played(make, answer, scene):  # noqa: 
     said = answer(main)
     _p, q = opened(make)
     click(q.all)
-    assert ("The story comes to \u201cA New Camp\u201d and a quest you "
-            "haven't met yet now. You play another character in the second "
-            "one, so do both in the game.") in said[0]
+    assert ("The story comes to \u201cA New Camp\u201d and \u201cThe "
+            "Traitor Falls\u201d now. You play another character in "
+            "\u201cThe Traitor Falls\u201d, so do both in the game."
+            ) in said[0]
 
 
 def test_main_quests_without_room_before_those_to_play(make, answer):  # noqa: F811
@@ -523,8 +514,8 @@ def test_a_main_quest_apart_from_those_to_play(make, answer, scene):  # noqa: F8
     of = p._doc.journal.work.book.quests
     of[Q.FISH] = replace(of[Q.FISH], story=True)
     click(q.all)
-    assert "The main story comes to \u201cA New Camp\u201d" in said[0] \
-        or "The main story comes to A New Camp and 1 you" in said[0]
+    assert "The main story comes to A New Camp and The Traitor Falls" \
+        in said[0]
     assert "No main quest can be completed" not in said[0]
 
 
@@ -536,16 +527,11 @@ def test_two_that_belong_together(make, answer, scene):  # noqa: F811
         box._main.setChecked(True)
         return False
     said = answer(main)
-    p, q = opened(make)
+    _p, q = opened(make)
     click(q.all)
-    assert ("You play another character in the second one, and completing "
-            "these quests here can") in said[0]
-    assert "The Traitor Falls" not in said[0]
     assert "more than once" not in said[0]
-    click(p._journal._switch)
-    click(q.all)
     assert "After that come A New Camp and The Traitor Falls. You play " \
-        "another character in The Traitor Falls, and" in said[1]
+        "another character in The Traitor Falls, and" in said[0]
 
 
 def test_a_reset_that_leaves_one_finished(make, answer, scene):  # noqa: F811

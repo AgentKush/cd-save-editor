@@ -126,8 +126,8 @@ class SaveQuests:
         return self.state(self.book.quests[key]) != UNMET \
             or self.work is not None and self.work.will_restart(key)
 
-    def is_named(self, key: int) -> bool:
-        """Whether a quest is called by its name: the player knows it, or
+    def is_open(self, key: int) -> bool:
+        """Whether what a quest is about can be told: the player knows it, or
         completed it here, also when the game hasn't loaded that yet."""
         return self.is_met(key) \
             or self.work is not None and self.work.will_finish(key)

@@ -1,9 +1,9 @@
 """What the save editor's Journal asks before it completes or resets quests:
 what that does, what is lost, and which other quests come with it.
 
-``cdse.engine.quest_edits`` works all of it out. Quests the player hasn't
-met are only counted, and their rewards aren't named, unless the Journal
-shows what isn't found yet.
+``cdse.engine.quest_edits`` works all of it out. Every quest has its name here,
+but the steps and rewards of those the player hasn't come to are only counted,
+unless the Journal shows what isn't found yet.
 """
 from __future__ import annotations
 
@@ -92,10 +92,10 @@ class _Ask(MessageBoxBase):
     _LAST = EXPERIMENT
 
     def __init__(self, title: str, yes: str, work: QuestEdits,
-                 name: Callable[[int], str], named: Callable[[int], bool],
+                 name: Callable[[int], str], is_open: Callable[[int], bool],
                  family: str, parent: QWidget):
         super().__init__(parent)
-        self._work, self._name, self._named = work, name, named
+        self._work, self._name, self._open = work, name, is_open
         self._family = family
         # the band of the look needs more room around it
         self._fits = max(150, parent.height() - (290 if look.on() else 230))
@@ -203,19 +203,15 @@ class _Ask(MessageBoxBase):
         """Say so when the camp isn't where it was after this."""
         if L.QUEST in got.quests:
             self._point(tr("save.journalui.camp_moves_to_city")
-                        if self._named(L.QUEST) else
+                        if self._open(L.QUEST) else
                         tr("save.journalui.camp_moves_somewhere"))
 
     def _names(self, keys: Iterable[int]) -> str:
-        """The quests by name, those that are hidden only counted."""
-        keys = list(keys)
-        known = [self._name(k) for k in keys if self._named(k)]
-        hidden = len(keys) - len(known)
+        """The quests by name, only counted from a number on."""
+        known = [self._name(k) for k in keys]
         out = known if len(known) <= _NAMES else [
             *known[:_NAMES - 1], tr("save.journalui.names_more",
                                     n=f"{len(known) - _NAMES + 1:,}")]
-        if hidden:
-            out = [*out, trn("save.journalui.names_hidden", hidden)]
         return tr("save.journalui.names_and", first=comma_list(out[:-1]),
                   last=out[-1]) if len(out) > 1 else "".join(out)
 
@@ -290,13 +286,12 @@ class FinishDialog(_Ask):
     """Whether to complete a quest, and those before it."""
 
     def __init__(self, work: QuestEdits, key: int,
-                 name: Callable[[int], str], named: Callable[[int], bool],
+                 name: Callable[[int], str], is_open: Callable[[int], bool],
                  family: str, parent: QWidget,
                  leaves: Leaves = lambda _n: []):
         super().__init__(
-            tr("save.journalui.finish_title", quest=name(key)) if named(key)
-            else tr("save.journalui.finish_title_hidden"),
-            tr("save.journalui.finish_yes"), work, name, named, family,
+            tr("save.journalui.finish_title", quest=name(key)),
+            tr("save.journalui.finish_yes"), work, name, is_open, family,
             parent)
         self._key, self._leaves = key, leaves
         self._got: dict[bool, Preview] = {}
@@ -388,12 +383,11 @@ class ResetDialog(_Ask):
     """Whether to start a quest anew, and those after it."""
 
     def __init__(self, work: QuestEdits, key: int,
-                 name: Callable[[int], str], named: Callable[[int], bool],
+                 name: Callable[[int], str], is_open: Callable[[int], bool],
                  family: str, parent: QWidget):
         super().__init__(
-            tr("save.journalui.reset_title", quest=name(key)) if named(key)
-            else tr("save.journalui.reset_title_hidden"),
-            tr("save.journalui.reset_yes"), work, name, named, family, parent)
+            tr("save.journalui.reset_title", quest=name(key)),
+            tr("save.journalui.reset_yes"), work, name, is_open, family, parent)
         self._key = key
         self._box: _Check | None = None
         self._col.addLayout(self._said)
@@ -445,12 +439,12 @@ class AllDialog(_Ask):
     _CHOICES = ((False, True), (True, False), (True, True))
 
     def __init__(self, work: QuestEdits, name: Callable[[int], str],
-                 named: Callable[[int], bool], family: str,
+                 is_open: Callable[[int], bool], family: str,
                  parent: QWidget,
                  start: Callable[[Callable[[Task], object]], Task],
                  leaves: Leaves = lambda _n: []):
         super().__init__(tr("save.journalui.all_title"),
-                         tr("save.journalui.all_yes"), work, name, named,
+                         tr("save.journalui.all_yes"), work, name, is_open,
                          family, parent)
         self._leaves = leaves
         self._got: dict[tuple[bool, bool], Preview] = {}
@@ -534,7 +528,7 @@ class AllDialog(_Ask):
             return
         up_to = tr("save.journalui.main_up_to",
                    quest=self._names((got.up_to,))) \
-            if got.up_to and self._named(got.up_to) else ""
+            if got.up_to else ""
         story = [k for k in got.quests if self._work.book.quests[k].story]
         if any(self._work.book.quests[k].story and k not in got.plan.bad
                and self._work.comes_before(k, got.play[0]) for k in got.out):
@@ -554,12 +548,9 @@ class AllDialog(_Ask):
         # the first of two only starts the other one
         where = tr("save.journalui.main_other_there") if n == 1 else \
             tr("save.journalui.main_other_in",
-               quest=self._names(got.play[1:])) \
-            if self._named(got.play[1]) else \
-            tr("save.journalui.main_other_second")
+               quest=self._names(got.play[1:]))
         self._say(" ".join(filter(None, (
-            up_to or (tr("save.journalui.main_stops") if got.up_to else
-                      "" if story else tr("save.journalui.main_none")),
+            up_to or ("" if story else tr("save.journalui.main_none")),
             tr("save.journalui.main_comes_to", quests=play)
             if story and not got.up_to else
             trn("save.journalui.main_after_that", n, quests=play),
@@ -604,15 +595,9 @@ class AllDialog(_Ask):
             self._toggle)
         if not self._listed:
             return
-        hidden = Counter(why for k, why in got.out.items()
-                         if not self._named(k))
-        rows = [(self._name(k), why) for k, why in got.out.items()
-                if self._named(k)]
-        rows += [(trn("save.journalui.list_unmet", n), why)
-                 for why, n in hidden.items()]
-        for of, why in rows:
-            self._say(tr("save.journalui.list_row", quest=of, why=why), "dim",
-                      13)
+        for k, why in got.out.items():
+            self._say(tr("save.journalui.list_row", quest=self._name(k),
+                         why=why), "dim", 13)
         for k, s, item in steps:
             title = w.book.names.get(s, "")
             why = " ".join((

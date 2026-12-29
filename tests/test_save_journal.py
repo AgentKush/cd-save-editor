@@ -469,6 +469,42 @@ def test_those_that_arent_sealed_only_when_asked(games, make):
         Q.WIN, Q.RACE, Q.STARS, Q.PRIZE)] == [N.COMING] * 3 + [N.RUNNING]
 
 
+@pytest.mark.parametrize("kind", [J.PLACE, J.ANIMAL, J.OWN, J.UNSURE])
+def test_one_that_should_be_played_all_the_same(games, make, kind):
+    doc = make()
+    j = doc.journal
+    tile_ = j._tiles[Q.PLACE] = replace(
+        j._tiles[Q.PLACE], play=kind, gifts=(), lost=("A lamp",))
+    before = j.look_ahead(keep=True)
+    assert before.rest and not before.anyway
+    got, held = j.rest_of()
+    assert not doc.changes() and tile_ in held
+    assert got.anyway == len(held) == before.rest and not got.rest
+    assert j.finish_rest() == got and j.has_sealed()
+    assert j.tile_state(tile_) == N.COMING
+    # it still can't be chosen by itself without that
+    assert "Do it" in j.why_not(end(Q.PLACE))
+    assert not j.look_ahead(keep=True).rest
+    done, _backup = S.save(doc)
+    assert done.journal.was(tile(done, Q.PLACE)) == N.COMING
+
+
+def test_never_what_the_app_knows_too_little_of(games, make):
+    j = make().journal
+    for how in ({"gifts": None}, {"gifts": (), "steps": ()}):
+        j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), **how)
+        assert Q.PLACE not in [t.key for t in j.rest_of()[1]]
+
+
+def test_nothing_that_plays_another_character_anyway(
+        games, make, monkeypatch):
+    j = make().journal
+    j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), gifts=())
+    assert Q.PLACE in [t.key for t in j.rest_of()[1]]
+    monkeypatch.setattr(j.work, "why_tiles", lambda _tiles: "no")
+    assert not j.rest_of()[1] and not j.look_ahead(keep=True).rest
+
+
 def fill(doc: S.OpenSave, but: int) -> None:
     """Fill the bag, but for so many slots."""
     for _i in range(doc.journal._bag(False).room - but):
@@ -1057,6 +1093,38 @@ def test_a_lesson_of_its_own_stays(make, taught):
     assert LESSONS[0] in j.learned(doc._edits)
 
 
+def test_what_is_held_back_all_the_same(make):
+    """The player may have it anyway, but not what isn't in this game."""
+    doc = make()
+    j = doc.journal
+    assert j.held_back() == [Q.CLUE] and j.held_for() == {"waited": 1}
+    was = {k for k in j.book.entries if j.is_known(k)}
+    easy = j.can_add()
+    j.add_all()
+    assert not j.is_known(Q.CLUE) and j.held_back() == [Q.CLUE]
+    j.add_all(anyway=True)
+    assert not j.held_back() and j.level(Q.CLUE)
+    assert [c.text for c in doc.changes()] == [
+        f"Knowledge: {len(easy)} unlocked at once",
+        "Knowledge: 1 unlocked anyway"]
+    doc.settle()                            # it stays, whatever waits for it
+    assert j.is_new(Q.CLUE)
+    j.set(N.REST, False)
+    assert not j.is_known(Q.CLUE)
+    assert len(doc.changes()) == 1
+    j.add_all(anyway=True)
+    done, _backup = S.save(doc)
+    assert {Q.CLUE, *easy, *was} <= {
+        k for k in done.journal.book.entries if done.journal.is_known(k)}
+
+
+def test_the_dlcs_isnt_unlocked_anyway(make, gate):
+    gate["dlc"] = P.SHUT_DLC
+    j = make().journal
+    j.add_all(anyway=True)
+    assert not [k for k in j.learned(j._edits) if j.book.entries[k].dlc]
+
+
 @pytest.mark.parametrize("order", [(0, 1), (1, 0)])
 def test_two_that_teach_the_same(make, taught, order):
     doc = make()
@@ -1387,6 +1455,36 @@ def test_all_of_it_on_a_real_save(slot, cat, gate, card):  # noqa: F811
     assert [k for k, v in b.items() if paid in v.get("_usedTagList", b"")] \
         == [k for k, v in a.items() if paid in v.get("_usedTagList", b"")]
     assert not done.changes()
+
+
+@pytest.mark.parametrize("dlc", [P.OPEN_DLC, P.SHUT_DLC], ids=["dlc", "base"])
+def test_all_of_it_anyway_on_a_real_save(slot, cat, gate, dlc):  # noqa: F811
+    """What is held back and what should be played, in one save."""
+    gate["dlc"] = dlc
+    doc = S.open_save(slot, cat)
+    j = doc.open_journal()
+    had = {k: j.was(t) for k, t in j._tiles.items()}
+    held = set(j.held_back())
+    kinds = {j.rule(k).about for k in held}
+    assert kinds <= {"asked", "quest", "waited", "ahead", "counted", "paper",
+                     "rematch"}
+    j.add_all(anyway=True)
+    got, played = j.rest_of()
+    assert j.finish_rest() == got and got.anyway == len(played)
+    assert not j.held_back() and not j.look_ahead(keep=True).rest
+    if dlc is P.SHUT_DLC:
+        assert not doc.journal.uses_dlc()
+    if not doc.changes():
+        return
+    assert not j.problem()
+    done, _backup = S.save(doc)
+    again = done.open_journal()
+    assert held <= again._known and not again.work.danger
+    for t in played:
+        assert t.gifts is not None and had[t.key] != N.DONE
+        assert again.was(t) == N.COMING
+    assert all(again.was(t) == had[k] or again.was(t) == N.COMING
+               for k, t in again._tiles.items())
 
 
 @pytest.mark.parametrize("dlc", [P.OPEN_DLC, P.SHUT_DLC], ids=["dlc", "base"])

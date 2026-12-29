@@ -187,7 +187,7 @@ class Character:
     waits: tuple[int, ...] = ()
     #: a love story is possible
     love: bool = False
-    #: kept with the pets and mounts too
+    #: an animal that can be kept, as a pet or a mount
     owned: bool = False
     shop: str = ""
     #: whom they belong to and which parts of the world they are in, for those

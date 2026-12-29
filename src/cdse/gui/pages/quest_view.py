@@ -4,10 +4,9 @@ save editor's Journal.
 ``journal_view`` holds it and gives it the game's font and pictures. What
 can be changed is which goal the game shows on screen
 (``cdse.engine.save_quests``), and which quests are completed or start anew
-(``cdse.engine.quest_edits``); ``quest_dialogs`` asks before that. A quest
-the player hasn't met isn't named anywhere: not on its card, in a list of
-links, by the search, in a tooltip or for a screen reader, unless the switch
-shows it.
+(``cdse.engine.quest_edits``); ``quest_dialogs`` asks before that. Every
+quest has its name. What one is about, its picture and its steps are only
+told once the player has come to it, unless the switch shows them.
 """
 from __future__ import annotations
 
@@ -58,9 +57,8 @@ from cdse.i18n import tr, trn
 __all__ = ["Chips", "QuestPage"]
 
 # These are the keys of the texts.
-HIDDEN = "save.journalui.quest_unmet"
 _STATES = {DONE: "save.journalui.quest_done", NOW: "save.journalui.quest_now",
-           UNMET: HIDDEN}
+           UNMET: "save.journalui.quest_unmet"}
 #: a step or a goal and how it stands, for a screen reader
 _READ = {DONE: "save.journalui.read_done", NOW: "save.journalui.read_now",
          UNMET: "save.journalui.read_unmet"}
@@ -206,7 +204,7 @@ class QuestPage(QWidget):
         self._quests: SaveQuests | None = None
         self.family = ""
         self.story = True
-        self._all = False                   # name what isn't met
+        self._all = False                   # tell what isn't met
         self._region = ""
         #: the quest that is chosen on the main tab (True) and per region,
         #: and where the cards of each are
@@ -400,9 +398,9 @@ class QuestPage(QWidget):
                 if q.story == self.story
                 and (self.story or q.region == self._region)]
 
-    def named(self, key: int) -> bool:
-        """Whether a quest is called by its name."""
-        return self._all or self._quests.is_named(key)
+    def is_open(self, key: int) -> bool:
+        """Whether what a quest is about is told."""
+        return self._all or self._quests.is_open(key)
 
     def _coming(self, key: int) -> tuple[str, str, str]:
         """What is to happen to a whole quest: a sign, the words and those
@@ -428,8 +426,7 @@ class QuestPage(QWidget):
             else tr(_STATES[state])
 
     def name(self, key: int) -> str:
-        return self._quests.book.quests[key].title if self.named(key) \
-            else tr(HIDDEN)
+        return self._quests.book.quests[key].title
 
     def _show(self) -> None:
         q, place, keys = self._quests, self._place, self._keys()
@@ -471,8 +468,7 @@ class QuestPage(QWidget):
                       **many) if here else \
                 tr("save.journalui.quests_done", **many)
         elif not hits:
-            text = tr("save.journalui.none_named") if self._all else \
-                tr("save.journalui.none_met_named")
+            text = tr("save.journalui.none_named")
         elif self.chosen in hits:
             text = tr("save.journalui.quests_found_at",
                       i=f"{hits.index(self.chosen) + 1:,}",
@@ -486,10 +482,10 @@ class QuestPage(QWidget):
     def _node(self, key: int) -> Node:
         q = self._quests
         x = q.book.quests[key]
-        state, named = q.state(x), self.named(key)
+        state = q.state(x)
         done, n = q.steps(x)
         sign, _text, soon = self._coming(key)
-        words = soon or (self.state_text(x) if named else "")
+        words = soon or self.state_text(x)
         part = tr("save.journalui.card_part", done=done, n=n) \
             if state == NOW and not sign else ""
         if part and words and x.chapter:
@@ -499,26 +495,26 @@ class QuestPage(QWidget):
         followed = q.line(q.tracked)
         above = below = ""
         # links to the other tab have no line here
-        if named and self.story:
+        if self.story:
             others = sum(not q.book.quests[k.after].story
                          for k in q.book.after(key))
             if others:
                 below = trn("save.journalui.card_faction_quests", others)
-        elif named:
+        else:
             main = {k.before for k in q.book.before(key)
                     if k.whole and q.book.quests[k.before].story}
             # the last of them in the story, which the book is in order of
             last = next((k for k in reversed(q.book.quests) if k in main), 0)
             if last:
                 above = tr("save.journalui.card_after",
-                           quest=self.name(last)) if self.named(last) \
-                    else tr("save.journalui.card_after_hidden")
+                           quest=self.name(last))
         return Node(
-            key, x.title if named else tr(HIDDEN), "  \u00b7  ".join(filter(
+            key, x.title, "  \u00b7  ".join(filter(
                 None, (x.chapter.replace(
                     tr("save.journalui.chapter_word"),
                     tr("save.journalui.chapter_short")), words, part))),
-            sign or state, q.shown(x, self._all)[1] if named else "", x.dlc,
+            sign or state, q.shown(x, self._all)[1] if self.is_open(key)
+            else "", x.dlc,
             followed is not None and followed[0].key == key, above, below)
 
     # -- going about ----------------------------------------------------
@@ -571,7 +567,7 @@ class QuestPage(QWidget):
                         if self._all or q.step_state(s) != UNMET)
         self._hits = [
             k for k, x in q.book.quests.items()
-            if x.story == self.story and self.named(k) and any(
+            if x.story == self.story and any(
                 all(w in n.casefold() for w in words) for n in names(x))
         ] if words else []
         if not self.story:
@@ -623,32 +619,32 @@ class QuestPage(QWidget):
         x = q.book.quests.get(key)
         self.panel.setVisible(x is not None)
         about, picture = q.shown(x, self._all) \
-            if x and self.named(key) else ("", "")
+            if x and self.is_open(key) else ("", "")
         self.photo.name = picture
         self.photo.setVisible(bool(self.photo.name))
         self.photo.update()
         if x is None:
             return
-        state, named = q.state(x), self.named(key)
+        state, is_open = q.state(x), self.is_open(key)
         self._title.setText(self.name(key))
         self._tell(self._under, "  \u00b7  ".join(filter(None, (
-            x.chapter, x.chapter_title if named else "", x.region,
-            x.faction if named else "",
+            x.chapter, x.chapter_title if is_open else "", x.region,
+            x.faction if is_open else "",
             tr("save.journalui.dlc") if x.dlc else ""))), "dim")
         coming = self._coming(key)[0]
-        self._tell(self._state, self.state_text(x) if named or coming else "",
+        self._tell(self._state, self.state_text(x),
                    "gold" if coming else
                    {DONE: "good", NOW: "gold"}.get(state, "dim"))
         self._show_acts(key)
         if at in acts and (at.isHidden() or not at.isEnabled()):
             next((b for b in acts if not b.isHidden() and b.isEnabled()),
                  self.tree).setFocus()
-        self._tell(self._about, about if named else
-                   tr("save.journalui.quest_tick"), "" if named else "dim")
-        if named:
+        self._tell(self._about, about if is_open else
+                   tr("save.journalui.quest_tick"), "" if is_open else "dim")
+        if is_open:
             self._show_steps(x)
         self._show_links("save.journalui.links_needs", q.book.before(key), True)
-        for text in self._also(x) if named else ():
+        for text in self._also(x) if is_open else ():
             self._add(self._words(text, 13, "dim"))
         self._show_links("save.journalui.links_opens", q.book.after(key), False)
         self._fit()

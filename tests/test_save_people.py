@@ -146,7 +146,7 @@ def test_the_others(make):
         one(P.HORSE): ("Horse", 80), crowd(3): ("Hen (1)", 7),
         crowd(4): ("Hen (2)", 0), crowd(5): (f"Somebody ({P.STONE})", 0),
         one(P.ALONE): ("Somebody Alone, A stall", -10)}
-    assert "Pets and mounts" in e.trust(one(P.HORSE)).why
+    assert not e.trust(one(P.HORSE)).why    # an animal is like the others
     assert "no Trust" in e.trust(crowd(5)).why
     assert not e.trust(crowd(3)).why and not e.trust(one(P.ALONE)).why
 
@@ -797,8 +797,9 @@ def test_the_most_trust_with_everybody(make):
     assert one(P.BRAM) not in to            # has it already
     # who can't be changed stays, and Save Editor says why
     assert {why for _n, why in got.left} == {
-        "pets and mounts", "in a quest that isn't finished"}
-    assert got.held == 2 and not got.full and got.changed == len(to)
+        "in a quest that isn't finished"}
+    assert to[one(P.HORSE)] == 99           # the last point may do something
+    assert got.held == 3 and not got.full and got.changed == len(to)
     [line] = doc.changes()
     assert (line.card, line.text) == (
         W.ALL_TRUST, f"Trust with {len(to)} people: 99 or 100")
@@ -1012,7 +1013,8 @@ def test_all_trust_of_a_real_save(
             assert t.value == 0
         else:
             assert t.value == max(t.original, 99 if t.given is False
-                                  or t.top == 99 else 100)
+                                  or t.top == 99 or t.character.owned
+                                  else 100)
     new = {p.key for p in e.people()} - known
     marked = set(e._marked(doc._edits))
     assert marked <= new and len(marked) == got.marked

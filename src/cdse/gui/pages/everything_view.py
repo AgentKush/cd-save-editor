@@ -145,8 +145,7 @@ def camp_text(doc: OpenSave) -> str:
 def steps_for(got: E.Everything, name: Callable[[int], str],
               changed: bool = False) -> list[str]:
     """What the player has to do, one after the other, for all there is.
-    ``name`` gives a quest's title, "" when he hasn't come to it, and
-    ``changed`` says whether there is something to save."""
+    ``name`` gives a quest's title, and ``changed`` says whether there is something to save."""
     out = []
     if got.waiting and not got.unsaved:
         if changed:
@@ -173,12 +172,8 @@ def steps_for(got: E.Everything, name: Callable[[int], str],
         # the first of two only starts the other one
         first, last = names[0], names[-1]
         out.append(" ".join((
-            tr("save.all.play_unnamed") if not any(names) else
             tr("save.all.play_one", quest=last) if len(names) == 1 else
-            tr("save.all.play_two", first=first, second=last)
-            if first and last else
-            tr("save.all.play_two_first", first=first) if first else
-            tr("save.all.play_two_second", second=last),
+            tr("save.all.play_two", first=first, second=last),
             tr("save.all.play_then"))))
     if out and got.rounds:
         out.append(tr("save.all.step_again"))
@@ -556,10 +551,7 @@ class EverythingView(QWidget):
         w.show()
 
     def _name(self, quest: int) -> str:
-        """A quest's title, "" while the player hasn't come to it."""
-        quests = self._doc.journal.quests
-        return quests.book.quests[quest].title \
-            if quests.work.everything or quests.is_named(quest) else ""
+        return self._doc.journal.quests.book.quests[quest].title
 
     def _show_areas(self, got: E.Everything) -> None:
         at = self.focusWidget()

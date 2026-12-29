@@ -233,20 +233,12 @@ def test_a_quest_with_another_character(make, scene):  # noqa: F811
         for more in (False, True):
             with pytest.raises(BadValue, match="log you out"):
                 w.finish(key, more)
-    # whatever the player hasn't met isn't named
-    w.everything = False
-    assert "Traitor" not in w.why_finish(Q.CAMP)
     # the others are there as before
     assert not w.why_finish(Q.FAVOR) and not w.why_finish(Q.FISH)
     got = w.preview_all(True, False)
     assert not got.quests
-    assert "in a quest" not in got.why and (
-        "You play another character in the second one, so do both in the "
-        "game.") in got.why
-    w.everything = True
     assert ("You play another character in \u201cThe Traitor Falls\u201d, so "
-            "do both in the game.") in w.preview_all(True, False).why
-    w.everything = False
+            "do both in the game.") in got.why
     got = w.preview_all(True, True)
     assert set(got.quests) == {Q.FAVOR, Q.FISH, Q.VOYAGE} and not got.why
     assert (got.play, got.behind, got.up_to) == ((Q.CAMP, Q.SIEGE), 2, 0)

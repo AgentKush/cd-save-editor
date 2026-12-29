@@ -16,6 +16,9 @@ them late in the game)
   too, and none is made up here.
 * The crowd, with many of the same character, is only in
   ``FieldNPCSaveData``: ``_fieldNpcSaveDataKey`` tells one from another.
+* An animal that can be kept has its Trust in the same places as everybody
+  else. One that is kept is a ``MercenarySaveData`` too, whose ``_levelData``
+  is another number: a kept animal with a Trust of 100 had a 0 there.
 * An entry of the codex has a level, 1 at first, and a text for each. What a
   later one tells hasn't happened yet for whoever has less.
 * Whoever is met is an entry of the codex, a row of ``KnowledgeSaveData``
@@ -152,9 +155,8 @@ _WHY_NOT = {
 _BY_HAND = frozenset((R.QUEST, R.HIDDEN))
 #: why a Trust stays as it is (:meth:`PeopleEdits.why_kind`). The last is for
 #: all that have no words of their own
-IN_DLC, OWNED, IN_QUEST, IN_GAME = "in dlc", "owned", "in quest", "in game"
-_SHORT = {OWNED: "save.people.left_owned",
-          IN_QUEST: "save.people.left_in_quest",
+IN_DLC, IN_QUEST, IN_GAME = "in dlc", "in quest", "in game"
+_SHORT = {IN_QUEST: "save.people.left_in_quest",
           IN_GAME: "save.people.left_in_game"}
 _UNKNOWN = "save.people.unknown_way"
 _TWO_VALUES = "save.people.two_values"
@@ -671,8 +673,6 @@ class PeopleEdits:
         if r is not None and (r.broken or len(set(r.values)) != 1 or (
                 card.startswith(_ONE) and not r.listed)):
             return tr(_TWO_VALUES)
-        if c.owned:
-            return tr("save.people.why_owned")
         left = [q for q in c.waits
                 if (self._quests or {}).get(q) != _COMPLETE]
         if left:
@@ -727,8 +727,9 @@ class PeopleEdits:
         """Set the Trust with everybody the player knows, and with the
         others the save has one with, to the most (HIGH) or to none (LOW).
         Nobody goes down for the most, or below 0 for none. With ``gifts``
-        whoever still owes a thank-you gift stops just below the most, so
-        that the last step can be earned in the game. ``unmet`` gives those
+        whoever still owes a thank-you gift, and an animal that can be kept,
+        stops just below the most, so that the last step can be earned in the
+        game. ``unmet`` gives those
         one too who weren't met yet, and marks them as met where that can be
         done for many at once. It is one change, in place of an earlier one of
         its kind, and goes over what was set one by one. With ``keep`` it
@@ -747,7 +748,8 @@ class PeopleEdits:
                 return False
             to, owes = value, t.given is False and t.original < HIGH
             if value == HIGH:
-                to = min(t.top, SAFE) if owes and gifts else t.top
+                to = min(t.top, SAFE) if gifts and (
+                    owes or t.character.owned) else t.top
                 if t.value >= to:
                     return False
             if t.value == to:
@@ -819,12 +821,9 @@ class PeopleEdits:
         return tr(_SHORT[kind])
 
     def why_kind(self, t: Trust) -> str:
-        """What a Trust stays as it is for: IN_DLC, OWNED, IN_QUEST or
-        IN_GAME."""
+        """What a Trust stays as it is for: IN_DLC, IN_QUEST or IN_GAME."""
         if t.character.dlc and not self.dlc.open:
             return IN_DLC
-        if t.character.owned:
-            return OWNED
         if any((self._quests or {}).get(q) != _COMPLETE
                for q in t.character.waits):
             return IN_QUEST

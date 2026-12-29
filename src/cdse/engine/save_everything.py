@@ -106,8 +106,7 @@ _NOT_MET = "save.all.trust_not_met"
 #: why a Trust can't be set yet, by what the People part says of it
 _TRUST = {
     P.IN_QUEST: "save.all.trust_in_quest",
-    P.IN_GAME: "save.people.two_values",
-    P.OWNED: "save.all.trust_pets"}
+    P.IN_GAME: "save.people.two_values"}
 _LEARN = {
     "story": "save.all.learn_story",
     "research": "save.all.learn_research",
