@@ -38,6 +38,12 @@ It is experimental. Start with a save you don't mind losing.
 If Steam keeps your saves in its cloud and asks which ones to use, choose the
 ones on this computer.
 
+### Updates
+
+When there is a new version, the app says so. **Update now** gets it from the
+releases here, puts it where the app is on your computer, and starts it again.
+Your settings and backups stay. *Settings > Updates* looks for one right away.
+
 ### On Linux and SteamOS
 
 Unpack the archive and start `crimson-desert-save-editor`. On a Steam Deck,
@@ -52,7 +58,9 @@ in case you have to choose the folder yourself.
   Open folder* shows them all.
 - It warns you before anything that can't be undone in the game, and before a
   reward would be lost.
-- Your saves stay on your computer. The app sends nothing anywhere.
+- Your saves stay on your computer. The app sends nothing about you or them. It
+  only asks GitHub for a new version when it starts, and *Settings > Updates*
+  turns that off.
 
 Backups that the save editor in the mod manager CDUMM made are still in CDUMM's
 folder: `%LOCALAPPDATA%\cdumm\save_backups`.

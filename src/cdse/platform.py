@@ -54,6 +54,18 @@ def is_mac_game(game: Path) -> bool:
     return IS_MACOS or "Contents/Resources/packages" in game.as_posix()
 
 
+def system_env() -> dict[str, str]:
+    """The environment for another program. The built app for Linux has
+    libraries of its own, which would be the wrong ones for it."""
+    env = dict(os.environ)
+    if IS_LINUX and getattr(sys, "frozen", False):
+        for name in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+            env.pop(name, None)
+        if was := env.pop("LD_LIBRARY_PATH_ORIG", None):
+            env["LD_LIBRARY_PATH"] = was
+    return env
+
+
 def open_path(path: Path) -> bool:
     """Show a file or a folder with the program the system has for it."""
     try:
@@ -62,16 +74,7 @@ def open_path(path: Path) -> bool:
             return True
         tool = "open" if IS_MACOS else shutil.which("xdg-open")
         if tool:
-            env = dict(os.environ)
-            if IS_LINUX and getattr(sys, "frozen", False):
-                # the built app has libraries of its own, which would be the
-                # wrong ones for a program of the system
-                for name in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH",
-                             "QML2_IMPORT_PATH"):
-                    env.pop(name, None)
-                if was := env.pop("LD_LIBRARY_PATH_ORIG", None):
-                    env["LD_LIBRARY_PATH"] = was
-            subprocess.Popen([tool, str(path)], env=env)
+            subprocess.Popen([tool, str(path)], env=system_env())
             return True
     except OSError as e:
         logger.warning("not opened: %s", type(e).__name__)

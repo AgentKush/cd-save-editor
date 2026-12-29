@@ -16,7 +16,7 @@ TRANSLATIONS = REPO / "src" / "cdse" / "translations"
 #: ``tr`` through a table, ``PageTexts`` or ``trn``, which adds _one or _many
 _TR_RE = re.compile(r"""\btr\(\s*(["'])([^"'{}]+)\1""")
 _NAMED_RE = re.compile(
-    r"""["']((?:save|maker|settings|about|nav|main|setup|status|dialog|gamedata)\.\w+(?:\.\w+)*)["']""")
+    r"""["']((?:save|maker|settings|about|nav|main|setup|status|dialog|gamedata|update)\.\w+(?:\.\w+)*)["']""")
 #: a part of a key, the name of a file, or the start of several keys
 _NO_KEY = re.compile(r"save\.save|settings\.(json|invalid_dir|"
                      r"language_applied)|about\.json")

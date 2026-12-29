@@ -21,6 +21,7 @@ in the folder `licenses`.
 | lz4 | BSD | `lz4.txt` |
 | Pillow | MIT-CMU | `Pillow.txt` |
 | psutil | BSD | `psutil.txt` |
+| certifi, the list of certificates for downloads | MPL 2.0 | `MPL-2.0.txt` |
 | ICU, for Windows under Wine and Proton | Unicode | `ICU.txt` |
 | Python, in the built app | PSF | https://docs.python.org/3/license.html |
 

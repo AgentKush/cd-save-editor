@@ -22,14 +22,16 @@ from qfluentwidgets import (
     SettingCardGroup,
     SmoothScrollArea,
     SubtitleLabel,
+    SwitchButton,
     setTheme,
     setThemeColor,
 )
 
-from cdse import i18n, settings
+from cdse import i18n, settings, update
 from cdse.gui import accent, look, setting_rows, theme
 from cdse.gui.file_dialogs import pick_directory
 from cdse.gui.page_texts import PageTexts
+from cdse.gui.updates import OUT, READY, Updates, at_start
 from cdse.i18n import tr
 from cdse.storage.game_finder import resolve_game_directory
 
@@ -40,7 +42,8 @@ class SettingsPage(SmoothScrollArea):
     game_chosen = Signal(Path)
     language_chosen = Signal(str)
 
-    def __init__(self, game: Path | None, parent: QWidget | None = None):
+    def __init__(self, game: Path | None, parent: QWidget | None = None,
+                 updates: Updates | None = None):
         super().__init__(parent)
         self.setObjectName("SettingsPage")
         self.setWidgetResizable(True)
@@ -105,10 +108,54 @@ class SettingsPage(SmoothScrollArea):
         self.folder.clicked.connect(self._pick_folder)
         group.addSettingCard(self.folder)
         rows.addWidget(group)
+        if updates is not None:
+            rows.addWidget(self._update_rows(inside, updates))
         rows.addStretch(1)
         setting_rows.wrap(inside)
         self.setWidget(inside)
         self.enableTransparentBackground()
+
+    def _update_rows(self, inside: QWidget, of: Updates) -> SettingCardGroup:
+        self._updates = of
+        group = SettingCardGroup("", inside)
+        self._text(group.titleLabel.setText, "update.title")
+        self.update_card = card = SettingCard(FluentIcon.UPDATE, "", " ",
+                                              group)
+        self._text(card.setTitle, "update.app")
+        self.update_button = PushButton(card)
+        self.update_button.setMinimumWidth(140)
+        self.update_button.clicked.connect(self._update)
+        self._put(card, self.update_button)
+        group.addSettingCard(card)
+        self._text.do(self._show_update)
+        of.changed.connect(self._show_update)
+
+        card = SettingCard(FluentIcon.SYNC, "", " ", group)
+        self._text(card.setTitle, "update.at_start")
+        self._text(card.setContent, "update.at_start_desc")
+        self.look_at_start = SwitchButton(card)
+        self.look_at_start.setOnText("")
+        self.look_at_start.setOffText("")
+        self.look_at_start.setChecked(at_start())
+        self.look_at_start.checkedChanged.connect(
+            lambda on: settings.put("updates", "on" if on else "off"))
+        self._put(card, self.look_at_start)
+        group.addSettingCard(card)
+        return group
+
+    def _show_update(self) -> None:
+        of = self._updates
+        self.update_card.setContent(of.text())
+        self.update_button.setText(tr(
+            "update.now" if of.state == OUT else
+            "update.install" if of.state == READY else "update.look"))
+        self.update_button.setEnabled(not of.busy)
+
+    def _update(self) -> None:
+        of = self._updates
+        (of.install if of.state == READY else of.get
+         if of.state == OUT and update.program() is not None
+         else of.open_page if of.state == OUT else of.look)()
 
     # ── the rows ───────────────────────────────────────────────────────
 

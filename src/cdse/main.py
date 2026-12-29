@@ -98,7 +98,7 @@ def main() -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             APP_NAME.replace(" ", ""))
 
-    from PySide6.QtCore import QLockFile, Qt
+    from PySide6.QtCore import QLockFile, Qt, QTimer
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication(sys.argv)
@@ -134,6 +134,8 @@ def main() -> int:
     game = _game()
     look.use_game(game)
 
+    from cdse import update
+    from cdse.gui import updates
     from cdse.gui.look import views
     from cdse.gui.window import Window
     views.fit()                              # its pages are loaded only now
@@ -141,13 +143,28 @@ def main() -> int:
     window.show()
     app_icon.use_game(app, game)
     if "--check" in sys.argv:                # a build tries itself with this
-        from PySide6.QtCore import QTimer
         for i, page in enumerate([*window.pages, window.save_editor]):
             QTimer.singleShot(1000 * (i + 1),
                               lambda page=page: window.switchTo(page))
         QTimer.singleShot(6000, window.close)
-    done = app.exec() or ("--check" in sys.argv and _FELL.is_set())
+    if "--updated" in sys.argv:
+        window.updates.tell_done()
+    elif updates.at_start() and ("--check" not in sys.argv
+                                 or "--online" in sys.argv or update.trial()):
+        window.updates.look(asked=False)
+
+    def there() -> None:
+        """The window is, and the app answers."""
+        # always: the player may have opened the new one before the old one did
+        update.say_up()
+        threading.Thread(target=update.tidy, daemon=True, name="tidy").start()
+    QTimer.singleShot(200, there)
+    done = app.exec() or ("--check" in sys.argv and _FELL.is_set()) or (
+        "--online" in sys.argv and not window.updates.told)
     lock.unlock()
+    window.updates.finish()
+    if "--updated" in sys.argv:              # for scripts/try-update.py
+        logger.info("update: ended %s", "badly" if done else "well")
     return int(done)
 
 

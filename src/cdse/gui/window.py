@@ -29,6 +29,7 @@ from cdse.gui.look.art import LookIcon
 from cdse.gui.pages.about_page import AboutPage
 from cdse.gui.pages.save_editor_page import SaveEditorPage
 from cdse.gui.pages.settings_page import SettingsPage
+from cdse.gui.updates import Updates
 from cdse.i18n import tr
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,8 @@ class Window(FluentWindow):
         self._game = game
         self.save_editor = SaveEditorPage(self)
         self.save_editor.game = lambda: (self._game, None, None)
-        self.settings_page = SettingsPage(game, self)
+        self.updates = Updates(self, lambda: self._game)
+        self.settings_page = SettingsPage(game, self, self.updates)
         self.settings_page.game_chosen.connect(self._new_game)
         self.settings_page.language_chosen.connect(self._new_language)
         self.about = AboutPage(self)
@@ -151,6 +153,7 @@ class Window(FluentWindow):
             row.setText(tr(key))
             row.setToolTip(tr(key))
             page.retranslate_ui()
+        self.updates.again()
         self._fit_navigation()
 
     def _system_theme(self) -> None:

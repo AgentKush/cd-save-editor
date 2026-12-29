@@ -1,12 +1,15 @@
-"""The icon of a Windows program, read from its file."""
+"""The icon of a Windows program, read from its file and written to it."""
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
 #: the kinds of resource: one picture, and the list of an icon's pictures
 _PICTURE, _ICON = 3, 14
 _MOST = 4 << 20
+#: the end of the name of a program that is being changed
+PART = ".icon"
 
 
 def read(exe: Path) -> bytes:
@@ -79,3 +82,91 @@ def _read(at) -> bytes:
         rows += row[:8] + struct.pack("<2I", len(data), 6 + 16 * n + len(body))
         body += data
     return struct.pack("<3H", 0, 1, n) + rows + body
+
+
+def _sections(data: bytes) -> tuple[list[tuple[int, int, int, int]], int]:
+    """Size, address, size in the file and place there of each section, and
+    the address of the resources."""
+    pe, = struct.unpack_from("<I", data, 0x3C)
+    if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("not a program")
+    count, = struct.unpack_from("<H", data, pe + 6)
+    size, magic = struct.unpack_from("<H2xH", data, pe + 20)
+    top, = struct.unpack_from(
+        "<I", data, pe + 24 + (112 if magic == 0x20B else 96) + 16)
+    return [struct.unpack_from("<4I", data, pe + 24 + size + 40 * i + 8)
+            for i in range(count)], top
+
+
+def _icons(data: bytes) -> list[tuple[int, int, int]]:
+    """Kind, number and language of everything that belongs to an icon."""
+    parts, top = _sections(data)
+    root = next(top - start + at for virtual, start, raw, at in parts
+                if start <= top < start + max(virtual, raw))
+
+    def folder(offset: int) -> list[tuple[int, int]]:
+        at = root + (offset & 0x7FFFFFFF)
+        n = sum(struct.unpack_from("<2H", data, at + 12))
+        return [struct.unpack_from("<2I", data, at + 16 + 8 * i)
+                for i in range(n)]
+    return [(kind, number, language)
+            for kind, below in folder(0) if kind in (_PICTURE, _ICON)
+            for number, last in folder(below)
+            for language, _at in folder(last)]
+
+
+def write(exe: Path, icon: bytes) -> None:
+    """Give a program another icon, that of an .ico file. Windows does it. What
+    comes after the program in the same file, as in one that PyInstaller
+    made, is taken off for that and put back. The file is only replaced once
+    all is done. A ValueError or an OSError when it doesn't work."""
+    import ctypes
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.BeginUpdateResourceW.argtypes = [w.LPCWSTR, w.BOOL]
+    k.BeginUpdateResourceW.restype = w.HANDLE
+    k.UpdateResourceW.argtypes = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                  w.WORD, ctypes.c_char_p, w.DWORD]
+    k.EndUpdateResourceW.argtypes = [w.HANDLE, w.BOOL]
+
+    data = Path(exe).read_bytes()
+    try:
+        parts, _top = _sections(data)
+        old = _icons(data)
+        n, = struct.unpack_from("<H", icon, 4)
+        rows = [struct.unpack_from("<8s2I", icon, 6 + 16 * i)
+                for i in range(n)]
+    except (struct.error, StopIteration) as e:
+        raise ValueError(f"no icon: {type(e).__name__}") from e
+    if not n or not any(kind == _ICON for kind, _n, _l in old):
+        raise ValueError("an icon without pictures")
+    end = max(raw + at for _v, _s, raw, at in parts)
+    listed, language = next((n, l) for kind, n, l in old if kind == _ICON)
+    if listed & 0x80000000:
+        raise ValueError("an icon with a name")
+    group = struct.pack("<3H", 0, 1, n) + b"".join(
+        head + struct.pack("<IH", size, i + 1)
+        for i, (head, size, _at) in enumerate(rows))
+    new = {(_ICON, listed, language): group, **{
+        (_PICTURE, i + 1, language): icon[at:at + size]
+        for i, (_h, size, at) in enumerate(rows)}}
+    part = Path(exe).with_name(Path(exe).name + PART)
+    try:
+        part.write_bytes(data[:end])
+        h = k.BeginUpdateResourceW(str(part), False)
+        good = bool(h)
+        for what in dict.fromkeys((*old, *new)):
+            body = new.get(what)
+            good = good and bool(k.UpdateResourceW(
+                h, *what, body, len(body or b"")))
+        if h:
+            good = bool(k.EndUpdateResourceW(h, not good)) and good
+        if not good:
+            raise OSError(f"Windows didn't: {ctypes.get_last_error()}")
+        with open(part, "ab") as f:
+            f.write(data[end:])
+        if read(part) != icon:
+            raise ValueError("another icon than asked for")
+        os.replace(part, exe)
+    finally:
+        part.unlink(missing_ok=True)
