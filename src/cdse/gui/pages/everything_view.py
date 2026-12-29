@@ -794,6 +794,9 @@ class EverythingDialog(_Bulk):
         if got.trust.held and not got.trust.full:
             self._point(trn("save.all.gifts_held", got.trust.held,
                             safe=SAFE))
+        if got.trust.animals:
+            self._point(trn("save.all.trust_animals", got.trust.animals,
+                            safe=SAFE))
         if got.marks:
             self._point(tr("save.all.marks", what=E.commas(
                 tr("save.all.mark", what=title, n=f"{n:,}")

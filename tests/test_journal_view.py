@@ -870,6 +870,23 @@ def test_the_rest_of_the_challenges_anyway(make, anyway):
     assert not changes(p) and not j._rest_box.isHidden()
 
 
+def test_a_card_whose_challenges_are_all_had_anyway(make):
+    p = make()
+    j = p._journal
+    e = j._edits
+    [card] = [c for g in e.categories for c in g.cards
+              if c.title == "The Abyss"]
+    assert all(t.play for t in card.tiles)
+    for t in card.tiles:
+        e._tiles[t.key] = replace(e.tile(t.key), gifts=())
+    e.finish_rest(0)
+    j.refresh()
+    go(p, "The Abyss")
+    assert "Do these in the game" not in j._all_title.text()
+    assert "The game finishes them" in j._all_text.text()
+    assert j._all_do.isHidden()
+
+
 def test_the_question(make, monkeypatch):
     from cdse.gui.pages import journal_view as V
     seen = []

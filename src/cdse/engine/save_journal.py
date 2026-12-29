@@ -737,7 +737,7 @@ class JournalEdits:
         takes, gives = self.work.still_moves()
         return takes, gives | {
             thing.key for t in self._tiles.values()
-            if self.was(t) != DONE and (t.sealed or not t.play)
+            if self.was(t) != DONE
             for thing, _n in t.gifts or ()}
 
     def pay_slots(self) -> int:
@@ -827,8 +827,9 @@ class JournalEdits:
         game hasn't come to and what could keep the save from loading is
         left. It is one change,
         in place of an earlier one for the same card or of any for all cards,
-        and goes over what was chosen for a tile by itself. What was made
-        ready before and has no room now stays ready. With ``keep`` those that
+        and goes over what was chosen for a tile by itself. But what should
+        be played and is completed anyway stays: only the player's own word
+        for it takes it back. What was made ready before and has no room now stays ready. With ``keep`` those that
         are completed already stay so too, and come first in line for the
         room."""
         if self.quests_note:
@@ -840,7 +841,8 @@ class JournalEdits:
         for at in [at for at, v in self._edits.items()
                    if at[1] == _WITH_CARD and card in (0, v)
                    and not (end and at[0].startswith(READY))
-                   and not (keep and at[0].startswith(END))]:
+                   and not (at[0].startswith(END) and (
+                       keep or self._is_held(at[0])))]:
             del self._edits[at]
 
         def choose(how: str, t: J.Tile) -> None:
@@ -920,6 +922,11 @@ class JournalEdits:
             if bag is not None else QF.Space(),
             first=bag.first if bag else 0, other=tuple(
                 (k, why) for why, k in other.most_common()), **n)
+
+    def _is_held(self, card: str) -> bool:
+        """Whether this is about a challenge that should be played."""
+        t = self._tiles[_number(card)]
+        return not t.sealed and bool(t.play)
 
     def _no_place(self, tile: J.Tile, plan: QF.Finish, bag: QF.Bag | None
                   ) -> str:
@@ -1327,8 +1334,8 @@ class JournalEdits:
             if many == ALL:
                 out[ALL] = trn("save.quests.line_knowledge_all", known[ALL])
             elif many == REST:
-                out[REST] = tr("save.quests.line_knowledge_rest",
-                               n=f"{known[REST]:,}")
+                out[REST] = trn("save.quests.line_knowledge_rest",
+                                known[REST])
             elif many and known[many] >= _MANY:
                 g = self.book.groups.get(_number(many))
                 n = f"{known[many]:,}"

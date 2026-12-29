@@ -160,7 +160,8 @@ class TrustDialog(_Bulk):
         most = self._value == M.HIGH
         got = self.got = self._people.look_ahead(
             self._value, gifts=self.gifts, unmet=self.unmet)
-        n = got.changed
+        # the animals are told apart from who owes a gift
+        n = got.changed - got.animals
         if n:
             up = n - got.held
             self._say(
@@ -169,6 +170,12 @@ class TrustDialog(_Bulk):
                 trn("save.all.trust_to_safe", n, safe=M.SAFE) if not up else
                 trn("save.all.trust_up", got.held, people=f"{n:,}",
                     up=f"{up:,}", high=M.HIGH, safe=M.SAFE), "gold", 16)
+        if got.animals:
+            text = trn("save.all.trust_animals", got.animals, safe=M.SAFE)
+            if n:
+                self._point(text)
+            else:
+                self._say(text, "gold", 16)
         if got.held and not self.gifts:
             self._point(trn("save.all.trust_stay", got.held, safe=M.SAFE))
         if got.marked:
@@ -186,7 +193,7 @@ class TrustDialog(_Bulk):
             self._say(tr("save.all.trust_left", what=E.commas(
                 tr("save.all.trust_left_item", n=f"{k:,}", why=why)
                 for k, why in got.left)), "dim", 13)
-        self._end_with("" if n else tr("save.all.trust_nothing"))
+        self._end_with("" if got.changed else tr("save.all.trust_nothing"))
 
 
 def _to_complete(got: N.Sealed) -> str:
@@ -351,6 +358,9 @@ class TileRestDialog(_Bulk):
         if got.full:
             self._say(f"{trn('save.all.no_room_out', got.full)} "
                       f"{_to_complete(got)}", "gold")
+        for n, why in got.other:
+            self._say(trn("save.all.challenges_left_out", n, why=why),
+                      "dim", 13)
         self._end_with("" if got.ended else tr(
             "save.all.sealed_bag_full" if got.full else
             "save.all.ask_nothing"))

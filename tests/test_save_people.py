@@ -800,6 +800,7 @@ def test_the_most_trust_with_everybody(make):
         "in a quest that isn't finished"}
     assert to[one(P.HORSE)] == 99           # the last point may do something
     assert got.held == 2 and not got.full and got.changed == len(to)
+    assert got.animals == 1
     [line] = doc.changes()
     assert (line.card, line.text) == (
         W.ALL_TRUST, f"Trust with {len(to)} people: 99 or 100")
@@ -811,6 +812,7 @@ def test_the_most_trust_with_everybody(make):
     got = e.set_all(W.HIGH, gifts=False)
     assert e.trust(one(P.ANNA)).value == 100 and got.full == 1
     assert e.trust(f"people/c{P.C[P.HANS] + 1}").value == 99
+    assert e.trust(one(P.HORSE)).value == 99 and got.animals == 1
     assert len(doc.changes()) == 1
     # one set by itself after it is a line of its own
     e.set(crowd(3), 40)
@@ -821,6 +823,13 @@ def test_the_most_trust_with_everybody(make):
     for c in doc.changes():
         doc.undo(c.id)
     assert S._edited_body(doc, doc._edits, [])[0] == was
+
+
+def test_an_animal_at_99_is_no_reason_to_offer_it_again(make):
+    e = make().people
+    e.set_all(W.HIGH, gifts=False, unmet=True)
+    assert e.trust(one(P.HORSE)).value == 99
+    assert not e.can_set_all(W.HIGH)
 
 
 def test_no_trust_with_everybody(make):

@@ -1306,8 +1306,12 @@ class JournalView(QWidget):
             text = self._chosen_text(card)
             do = tr("save.journalui.take_it_back")
         elif not can:
-            title = tr("save.journalui.do_in_game")
-            text = e.why_played(tiles)
+            left = [t for t in tiles if e.tile_state(t) != N.COMING]
+            title = tr("save.journalui.do_in_game" if left else
+                       "save.journalui.complete_card" if card else
+                       "save.journalui.complete_all")
+            text = e.why_played(left) if left else \
+                tr("save.journalui.rest_coming")
         else:
             only = self._only_plain(can)    # they can't be made ready
             got = e.look_ahead(card, **(

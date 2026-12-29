@@ -221,6 +221,8 @@ class AllTrust:
     #: go to it
     held: int = 0
     full: int = 0
+    #: how many animals that can be kept stop just below the top
+    animals: int = 0
     #: how many stay as they are, and why; the most first
     left: tuple[tuple[int, str], ...] = ()
 
@@ -727,9 +729,9 @@ class PeopleEdits:
         """Set the Trust with everybody the player knows, and with the
         others the save has one with, to the most (HIGH) or to none (LOW).
         Nobody goes down for the most, or below 0 for none. With ``gifts``
-        whoever still owes a thank-you gift, and an animal that can be kept,
-        stops just below the most, so that the last step can be earned in the
-        game. ``unmet`` gives those
+        whoever still owes a thank-you gift stops just below the most, so that
+        the last step can be earned in the game. An animal that can be kept
+        always does. ``unmet`` gives those
         one too who weren't met yet, and marks them as met where that can be
         done for many at once. It is one change, in place of an earlier one of
         its kind, and goes over what was set one by one. With ``keep`` it
@@ -739,17 +741,17 @@ class PeopleEdits:
         if not keep:
             self.undo(ALL_TRUST)
         left: Counter[str] = Counter()
-        changed = raised = held = full = 0
+        changed = raised = held = full = animals = 0
 
         def put(card: str) -> bool:
-            nonlocal changed, raised, held, full
+            nonlocal changed, raised, held, full, animals
             t = self.trust(card)
             if not t.character.trust:
                 return False
             to, owes = value, t.given is False and t.original < HIGH
             if value == HIGH:
-                to = min(t.top, SAFE) if gifts and (
-                    owes or t.character.owned) else t.top
+                to = min(t.top, SAFE) if gifts and owes \
+                    or t.character.owned else t.top
                 if t.value >= to:
                     return False
             if t.value == to:
@@ -763,6 +765,8 @@ class PeopleEdits:
                 raised += value == LOW and t.original < LOW
                 held += owes and value == to + 1
                 full += owes and to == HIGH
+                animals += t.character.owned and not owes \
+                    and value == to + 1
             return True
 
         for p in self.people():
@@ -786,8 +790,9 @@ class PeopleEdits:
                 for card in self.cards(key):
                     if not self.trust(card).why:
                         trusted += put(card)
-        return AllTrust(changed, raised, marked, trusted, held, full, tuple(
-            (n, why) for why, n in left.most_common()))
+        return AllTrust(changed, raised, marked, trusted, held, full,
+                        animals, tuple(
+                            (n, why) for why, n in left.most_common()))
 
     def look_ahead(self, value: int, *, gifts: bool = True,
                    unmet: bool = False, keep: bool = False) -> AllTrust:

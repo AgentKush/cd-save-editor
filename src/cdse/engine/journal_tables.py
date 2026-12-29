@@ -433,7 +433,7 @@ class _Challenges:
             self._gifts((r, *parts), dlc) if item else
             self._things(parts, dlc) if play
             else self._gifts(parts, dlc, cresset) or (), play,
-            tuple(self._pays(r, dlc)) if play == OWN else (), cresset)
+            tuple(self._pays(r, dlc, True)) if play == OWN else (), cresset)
 
     @staticmethod
     def _waits(steps: list[dict]) -> set[int]:
@@ -624,7 +624,10 @@ class _Challenges:
                             int(n[0]) if n and n[0].isdigit() else 1))
         return tuple(out)
 
-    def _pays(self, r: dict, dlc: bool) -> Iterator[str]:
+    def _pays(self, r: dict, dlc: bool, unnamed: bool = False
+              ) -> Iterator[str]:
+        """What a step pays, in words. Knowledge without a name is only told
+        with ``unnamed``."""
         for x in r["_resultDataList"]:
             d = self._of(self.drops, x["m0"]["m2"], ("_originalString",),
                          dlc)
@@ -639,6 +642,8 @@ class _Challenges:
                 elif kind == "Knowledge" and name in self.load.names:
                     yield tr("save.quests.reward_knowledge",
                              name=self.load.names[name])
+                elif kind == "Knowledge" and unnamed:
+                    yield tr("save.quests.reward_unnamed")
 
 
 #: groups of the first page whose entries tell the story

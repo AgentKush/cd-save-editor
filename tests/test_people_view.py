@@ -495,6 +495,7 @@ def test_trust_with_everybody(make, monkeypatch):
     assert not p._doc.changes() and "will go up:" in said[0]
     assert "still owe you a thank-you gift" in said[0]
     assert "2 who still owe you a gift to 99" in said[0]
+    assert "Trust with 1 animal will go to 99." in said[0]
     assert "pets and mounts" not in said[0] and "running game" in said[0]
     assert "marked as met" not in said[0] and "Doris" not in said[0]
     said = ask_trust(monkeypatch, full=1, unmet=True)

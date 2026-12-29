@@ -506,6 +506,26 @@ def test_nothing_that_plays_another_character_anyway(
     assert not j.rest_of()[1] and not j.look_ahead(keep=True).rest
 
 
+def test_all_challenges_keep_what_is_had_anyway(games, make):
+    j = make().journal
+    j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), play=J.PLACE, gifts=())
+    j.finish_rest(j.card_of[Q.PLACE].key)
+    j.finish_sealed(0, more=True)
+    assert j.tile_state(j.tile(Q.PLACE)) == N.COMING
+    j.set(j.chosen(j.tile(Q.PLACE)), False)     # the player's own word
+    assert j.tile_state(j.tile(Q.PLACE)) != N.COMING
+
+
+def test_what_a_played_challenge_gives_stays_in_the_bag(games, make):
+    j = make().journal
+    [(thing, n), *_rest] = next(
+        t.gifts for t in j._tiles.values() if t.gifts)
+    j._tiles[Q.PLACE] = replace(
+        j.tile(Q.PLACE), play=J.PLACE,
+        gifts=((replace(thing, key=987654), n),))
+    assert 987654 in j.still_moves()[1]
+
+
 def fill(doc: S.OpenSave, but: int) -> None:
     """Fill the bag, but for so many slots."""
     for _i in range(doc.journal._bag(False).room - but):
