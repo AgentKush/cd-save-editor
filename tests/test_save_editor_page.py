@@ -244,10 +244,16 @@ def test_a_save_that_is_gone_is_restored_from_the_page(opened, place):
     assert p._doc.money.value == 34567
 
 
-def test_where_the_place_is_not_known_it_says_so(opened, place, monkeypatch):
+@pytest.mark.parametrize(("linux", "says"), [
+    (False, "doesn't know where"), (True, "looked where the game keeps")])
+def test_where_the_place_is_not_known_it_says_so(
+        opened, place, monkeypatch, linux, says):
+    """On Linux it is known, but Proton hasn't made it yet."""
+    from cdse.gui.pages import save_editor_page as P
+    monkeypatch.setattr(P, "IS_LINUX", linux)
     monkeypatch.setattr(S, "default_save_folder", lambda: None)
     p = opened()
-    assert "doesn't know where" in p._state_text.text()
+    assert says in p._state_text.text()
 
 
 def test_a_save_that_breaks_after_it_was_listed(opened, place):
