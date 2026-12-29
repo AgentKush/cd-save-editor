@@ -16,7 +16,7 @@ from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import QLabel
 
-from cdse import APP_NAME, i18n, settings
+from cdse import APP_NAME, __version__, i18n, settings
 from cdse.gui.pages import about_page, settings_page
 from cdse.gui.window import Window
 from cdse.platform import IS_MACOS, app_data_dir
@@ -45,7 +45,8 @@ def window(qapp, monkeypatch):
 
 
 def test_it_opens_on_the_save_editor(window):
-    assert window.windowTitle() == APP_NAME
+    assert window.windowTitle() == f"{APP_NAME} {__version__}"
+    assert window.titleBar.titleLabel.text() == window.windowTitle()
     assert window.stackedWidget.currentWidget() is window.save_editor
     names = [window.navigationInterface.widget(p.objectName()).text()
              for p in window.pages]

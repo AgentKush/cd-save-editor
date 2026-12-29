@@ -23,7 +23,7 @@ from qfluentwidgets import (
     setTheme,
 )
 
-from cdse import APP_NAME, i18n, settings
+from cdse import APP_NAME, __version__, i18n, settings
 from cdse.gui import look, theme
 from cdse.gui.look.art import LookIcon
 from cdse.gui.pages.about_page import AboutPage
@@ -69,7 +69,8 @@ class Window(FluentWindow):
         super().__init__()
         # Windows would tint it with the wallpaper, and dim it without focus
         self.setMicaEffectEnabled(False)
-        self.setWindowTitle(APP_NAME)
+        # with the version, so that a picture of the window says which one it is
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
         self._fit_screen()
         self.restoreGeometry(QByteArray.fromBase64(
             settings.get("window").encode("ascii", "ignore")))
