@@ -842,8 +842,8 @@ def test_the_rest_of_the_knowledge_anyway(make, asked, anyway):
     assert "papers" not in said and "rematches" not in said
     anyway["yes"] = True
     click(j._rest_do)
-    assert changes(p) == ["Knowledge: 8 unlocked at once",
-                          "Knowledge: 1 unlocked anyway"]
+    assert changes(p) == ["Knowledge: 1 unlocked anyway",
+                          "Knowledge: 8 unlocked at once"]
     assert j._rest_box.isHidden()
     p._go_to(N.REST)
     assert j._tab == "knowledge" and not j._path

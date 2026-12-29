@@ -492,14 +492,15 @@ def test_one_that_should_be_played_all_the_same(games, make, kind):
 def test_never_what_the_app_knows_too_little_of(games, make):
     j = make().journal
     for how in ({"gifts": None}, {"gifts": (), "steps": ()}):
-        j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), **how)
+        j._tiles[Q.PLACE] = replace(
+            j.tile(Q.PLACE), play=J.PLACE, **how)
         assert Q.PLACE not in [t.key for t in j.rest_of()[1]]
 
 
 def test_nothing_that_plays_another_character_anyway(
         games, make, monkeypatch):
     j = make().journal
-    j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), gifts=())
+    j._tiles[Q.PLACE] = replace(j.tile(Q.PLACE), play=J.PLACE, gifts=())
     assert Q.PLACE in [t.key for t in j.rest_of()[1]]
     monkeypatch.setattr(j.work, "why_tiles", lambda _tiles: "no")
     assert not j.rest_of()[1] and not j.look_ahead(keep=True).rest

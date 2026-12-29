@@ -100,10 +100,12 @@ def test_a_quest_that_hasnt_started_has_only_its_name(make):  # noqa: F811
                 said = words(q) + painted(q) + q.tree.accessibleName()
                 assert not [w for w in NEW if w in said], key
                 assert "Lone" not in q.photo.name
-    p._journal._search.setText("traitor")
-    wait(lambda: "The Traitor Falls" in painted(q))
-    p._journal._search.setText("")
     p._journal.show_tab("main")
+    p._journal._search.setText("traitor")
+    wait(lambda: q.much.text().startswith("1 "))
+    p._journal._search.setText("storm the gate")    # but not by its steps
+    wait(lambda: not q.much.text().startswith("1 "))
+    p._journal._search.setText("")
     q.tree.pick(Q.SIEGE)
     assert "The Traitor Falls" in painted(q)
     assert "Not started" in seen(q.panel)

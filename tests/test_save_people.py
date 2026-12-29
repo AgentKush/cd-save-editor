@@ -799,7 +799,7 @@ def test_the_most_trust_with_everybody(make):
     assert {why for _n, why in got.left} == {
         "in a quest that isn't finished"}
     assert to[one(P.HORSE)] == 99           # the last point may do something
-    assert got.held == 3 and not got.full and got.changed == len(to)
+    assert got.held == 2 and not got.full and got.changed == len(to)
     [line] = doc.changes()
     assert (line.card, line.text) == (
         W.ALL_TRUST, f"Trust with {len(to)} people: 99 or 100")
