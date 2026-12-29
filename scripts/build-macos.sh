@@ -26,7 +26,8 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f \( -name "*.so" -o -name "*.dylib" \
     -o -perm -u+x \) -print0)
 
-# Signed without an Apple account: the first start needs a right-click, Open.
+# Signed without an Apple account: macOS blocks the first start, until the
+# player allows it in System Settings > Privacy & Security.
 codesign --force --deep --sign - "$APP"
 codesign --verify "$APP"
 

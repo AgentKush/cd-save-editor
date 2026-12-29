@@ -6,6 +6,18 @@ more. It is meant to help you finish the game to 100 %.
 
 It is free, made by players, and not connected with Pearl Abyss.
 
+## Download
+
+Get it for Windows, Mac, Linux and SteamOS from
+[Releases](https://github.com/AgentKush/cd-save-editor/releases/latest).
+
+- **Windows** may warn about an unknown app: *More info > Run anyway*.
+- **A Mac** blocks it the first time. Open it once, then go to *System Settings >
+  Privacy & Security > Open Anyway*.
+- **Linux, SteamOS**: see below.
+
+It is experimental. Start with a save you don't mind losing.
+
 ## What it needs
 
 - Crimson Desert 2.07.03, on Windows, on Linux or SteamOS (the Steam Deck) with
@@ -85,8 +97,7 @@ game's icon. Otherwise only its window has it.
 
 Build the Mac app, on a Mac: `./scripts/build-macos.sh`.
 
-`.github/workflows/build.yml` builds all three on GitHub. Only the Windows
-program has been built and tried so far.
+`.github/workflows/build.yml` builds all three on GitHub.
 
 Tests: `python -m pytest`, and `ruff check`. Those that need the game or saves
 are left out unless these are set:
