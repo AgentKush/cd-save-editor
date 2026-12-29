@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Close the game before you change a save.",
   "save.page.start_experimental": "This is experimental. Changed money, added items and opened Abyss Nexuses have been seen working in the game. One player completed all quests and 8 sealed challenges in the Journal, and the save loaded. {app} leaves a few main quests to you, because they can make the game log you out. Nobody has tried free skills, names, Trust, Private Storage, a bigger bag, a character that was moved to the camp, Abyss Cressets or the rest of the Journal there yet. {app} keeps a backup each time you save, and you can restore it here.",
   "save.page.start_no_cross_save": "Don't use Cross-Save with a save you edited here.",
+  "save.page.start_old_save": "Coming back after a long time? Load your old save in the game and save it there before you change it here. Then it has the game's new content, and any DLC you bought since.",
   "save.page.stays_in_bag": "{item} stays in your bag.",
   "save.page.steam_asks": "The next time you start the game, Steam may ask which save to keep. Choose the one on this computer, not the cloud one.",
   "save.page.storage_goes_back": "Your Private Storage goes back to {n} slots when you save.",

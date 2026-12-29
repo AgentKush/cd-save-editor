@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Feche o jogo antes de alterar um save.",
   "save.page.start_experimental": "Isto é experimental. Dinheiro alterado, itens adicionados e Nexos do Abismo abertos já foram vistos funcionando no jogo. Um jogador concluiu todas as missões e 8 desafios selados do Diário, e o save carregou. O {app} deixa algumas missões principais para você, porque elas podem fazer o jogo desconectar você. Ninguém testou ainda no jogo as habilidades grátis, os nomes, a Confiança, o Armazém Pessoal, uma bolsa maior, um personagem levado para o acampamento, os Marcos do Abismo nem o resto do Diário. O {app} guarda um backup cada vez que você salva, e você pode restaurá-lo aqui.",
   "save.page.start_no_cross_save": "Não use o Cross-Save com um save que você editou aqui.",
+  "save.page.start_old_save": "Voltando depois de muito tempo? Carregue seu save antigo no jogo e salve-o lá antes de alterá-lo aqui. Assim ele terá o conteúdo novo do jogo e os DLCs que você comprou desde então.",
   "save.page.stays_in_bag": "{item} fica na sua bolsa.",
   "save.page.steam_asks": "Da próxima vez que você iniciar o jogo, o Steam pode perguntar qual save manter. Escolha o deste computador, não o da nuvem.",
   "save.page.storage_goes_back": "Seu Armazém Pessoal volta a {n} espaços quando você salvar.",

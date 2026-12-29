@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Fermez le jeu avant de modifier une sauvegarde.",
   "save.page.start_experimental": "Ceci est expérimental. La monnaie modifiée, les objets ajoutés et les Nexus abyssaux ouverts ont été vus en train de fonctionner dans le jeu. Un joueur a terminé toutes les quêtes et 8 défis scellés du Journal, et la sauvegarde s'est chargée. {app} vous laisse quelques quêtes d'histoire, car elles peuvent amener le jeu à vous déconnecter. Personne n'a encore essayé dans le jeu les compétences gratuites, les noms, la Confiance, le Dépôt personnel, un sac plus grand, un personnage déplacé au camp, les Stèles de l'Abysse ni le reste du Journal. {app} garde une copie de secours à chaque enregistrement, et vous pouvez la restaurer ici.",
   "save.page.start_no_cross_save": "N'utilisez pas le Cross-save avec une sauvegarde modifiée ici.",
+  "save.page.start_old_save": "Vous revenez après une longue absence ? Chargez votre ancienne sauvegarde dans le jeu et sauvegardez-la là-bas avant de la modifier ici. Elle contiendra alors les nouveautés du jeu et les DLC achetés depuis.",
   "save.page.stays_in_bag": "{item} reste dans votre sac.",
   "save.page.steam_asks": "Au prochain lancement du jeu, Steam peut demander quelle sauvegarde garder. Choisissez celle de cet ordinateur, pas celle du cloud.",
   "save.page.storage_goes_back": "Votre Dépôt personnel reviendra à {n} emplacements quand vous enregistrerez.",

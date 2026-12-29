@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Bir kaydı değiştirmeden önce oyunu kapatın.",
   "save.page.start_experimental": "Bu özellik deneyseldir. Değiştirilen paranın, eklenen eşyaların ve açılan Abis Kesişim Noktalarının oyunda çalıştığı görüldü. Bir oyuncu Günlük'teki tüm görevleri ve 8 mühürlü meydan okumayı tamamladı ve kayıt yüklendi. {app} birkaç ana görevi size bırakır, çünkü bunlar oyunun oturumunuzu kapatmasına yol açabilir. Ücretsiz yetenekleri, adları, Güveni, Kişisel Depo'yu, daha büyük çantayı, kampa taşınan karakteri, Abis Taşlarını ve Günlük'ün geri kalanını orada henüz kimse denemedi. {app} her kaydettiğinizde bir yedek saklar ve onu burada geri yükleyebilirsiniz.",
   "save.page.start_no_cross_save": "Burada düzenlediğiniz bir kayıtla Çapraz Kayıt kullanmayın.",
+  "save.page.start_old_save": "Uzun bir aradan sonra mı dönüyorsunuz? Eski kaydınızı burada değiştirmeden önce oyunda yükleyin ve orada kaydedin. Böylece kayıt, oyunun yeni içeriklerini ve o zamandan beri satın aldığınız DLC'leri içerir.",
   "save.page.stays_in_bag": "{item}: çantanızda kalıyor.",
   "save.page.steam_asks": "Oyunu bir sonraki başlatışınızda Steam hangi kaydın tutulacağını sorabilir. Buluttakini değil, bu bilgisayardakini seçin.",
   "save.page.storage_goes_back": "Kaydettiğinizde Kişisel Deponuz {n} yuvaya geri döner.",

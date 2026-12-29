@@ -1531,6 +1531,22 @@ class OpenSave:
             unread=bool(of.reads) and self._read.isdisjoint(of.reads),
             slots=K.slots_for(of.stack, it.count))
 
+    @property
+    def coins(self) -> int | None:
+        """The money in the bag in Copper with the change in it, also when it
+        can't be changed; None when there is none."""
+        if self.money is not None:
+            return self.money.value
+        return sum(self._coins) if self._coins else None
+
+    def shown_money(self) -> K.Shown:
+        """All that is drawn of the money: the number is its Silver, or the
+        Copper when that is all."""
+        of, n = K.look(self._catalog, COPPER), self.coins or 0
+        return K.Shown(K.colour(of, BAG), of.tabs, of.kind,
+                       count=n // 100 or n, sign=of.sign, cage=of.cage,
+                       slots=K.slots_for(of.stack, n))
+
     def fill(self) -> K.Fill:
         """The numbers under the bag with the changes."""
         coins = [self.money.value] if self.money else self._coins

@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Tutup game sebelum mengubah save.",
   "save.page.start_experimental": "Ini eksperimental. Uang yang diubah, item yang ditambahkan, dan Abyss Nexus yang dibuka sudah terlihat berfungsi di dalam game. Satu pemain menyelesaikan semua quest dan 8 tantangan tersegel di Jurnal, dan save-nya berhasil dimuat. {app} menyisakan beberapa quest utama untuk Anda, karena quest itu bisa membuat game mengeluarkan Anda. Di sana belum ada yang mencoba skill gratis, nama, Kepercayaan, Penyimpanan Pribadi, tas yang lebih besar, karakter yang dipindahkan ke kamp, Abyss Cresset, atau bagian lain Jurnal. {app} menyimpan cadangan setiap kali Anda menyimpan, dan Anda bisa memulihkannya di sini.",
   "save.page.start_no_cross_save": "Jangan pakai Cross-Save dengan save yang Anda edit di sini.",
+  "save.page.start_old_save": "Kembali bermain setelah lama? Muat save lama Anda di dalam game dan simpan di sana sebelum mengubahnya di sini. Dengan begitu, save itu punya konten baru game dan DLC yang Anda beli sejak saat itu.",
   "save.page.stays_in_bag": "{item} tetap di tas Anda.",
   "save.page.steam_asks": "Saat Anda menjalankan game berikutnya, Steam mungkin bertanya save mana yang dipertahankan. Pilih yang ada di komputer ini, bukan yang di cloud.",
   "save.page.storage_goes_back": "Penyimpanan Pribadi Anda kembali ke {n} slot saat Anda menyimpan.",

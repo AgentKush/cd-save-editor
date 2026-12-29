@@ -698,7 +698,7 @@ def test_adding_items_from_the_page(opened, place):
     assert rows(p)[row].tag == "Added"
     assert "added" in p._list.entries.index_of(row).data(
         Qt.ItemDataRole.AccessibleTextRole)
-    assert p._kind_buttons["bag"].text() == "Bag (14)"
+    assert p._kind_buttons["bag"].text() == "Bag (15)"
     type_in(p, S.COUNT, "41")
 
     def axe(box):
@@ -716,12 +716,12 @@ def test_adding_items_from_the_page(opened, place):
 
     # undone, brought back, and one taken back for good
     click(p._discard)
-    assert p._kind_buttons["bag"].text() == "Bag (13)"
+    assert p._kind_buttons["bag"].text() == "Bag (14)"
     assert p._editor.model is None
     click(p._said_button)
-    assert p._kind_buttons["bag"].text() == "Bag (15)"
+    assert p._kind_buttons["bag"].text() == "Bag (16)"
     click(lines(p)[0].undo)
-    assert p._kind_buttons["bag"].text() == "Bag (14)"
+    assert p._kind_buttons["bag"].text() == "Bag (15)"
     click(lines(p)[0].go)
     assert p._editor.model.title == "Old Axe"
 

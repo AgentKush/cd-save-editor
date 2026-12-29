@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Zamknij grę, zanim zmienisz zapis.",
   "save.page.start_experimental": "To funkcja eksperymentalna. Sprawdzono już, że w grze działają zmienione pieniądze, dodane przedmioty i otwarte Sploty Otchłani. Jeden z graczy ukończył w Dzienniku wszystkie zadania i 8 zapieczętowanych wyzwań, a zapis się wczytał. Kilka zadań głównych {app} zostawia Tobie, bo mogą sprawić, że gra Cię wyloguje. Nikt jeszcze nie wypróbował w grze darmowych umiejętności, imion, Zaufania, Prywatnego magazynu, większej torby, postaci przeniesionej do obozowiska, Kamieni Otchłani ani reszty Dziennika. Przy każdym zapisywaniu {app} zachowuje kopię zapasową, którą możesz tu przywrócić.",
   "save.page.start_no_cross_save": "Nie używaj Cross-Save z zapisem edytowanym tutaj.",
+  "save.page.start_old_save": "Wracasz po długiej przerwie? Wczytaj stary zapis w grze i zapisz go tam, zanim zmienisz go tutaj. Wtedy będzie zawierał nową zawartość gry i wszystkie DLC kupione od tamtej pory.",
   "save.page.stays_in_bag": "{item}: zostaje w Twojej torbie.",
   "save.page.steam_asks": "Przy następnym uruchomieniu gry Steam może zapytać, który zapis zachować. Wybierz ten z tego komputera, a nie z chmury.",
   "save.page.storage_goes_back": "Po zapisaniu Twój Prywatny magazyn wróci do {n} miejsc.",

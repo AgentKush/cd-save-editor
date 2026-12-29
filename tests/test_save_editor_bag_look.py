@@ -248,6 +248,31 @@ def test_without_pictures_the_groups_are_words(_qapp):
     bar.deleteLater()
 
 
+def test_the_money_is_in_the_bag_too(make):
+    from cdse.gui.pages.save_editor_page import MONEY_ROW
+    p = make()
+    p.show_kind("bag")
+    rows = p._list.entries
+    first = p._entries()["bag"][0]
+    silver = p._doc.money.value // 100
+    assert first.key == MONEY_ROW and first.item_key == S.COPPER
+    assert first.look.count == silver > 0
+    p._list.setCurrentIndex(rows.index_of(MONEY_ROW))
+    assert p._editor.model.title == "Money" and p._move.isHidden()
+    p._on_step(D.ITEM_CARD, "silver", 5)
+    assert p._doc.money.value // 100 == silver + 5
+    assert p._entries()["bag"][0].look.count == silver + 5
+    assert p._changed_rows() == {MONEY_ROW} == {p._at["bag"]}
+    p.move_item()                           # it can't leave the bag
+    assert len(p._doc.changes()) == 1
+    p._search.setText("silver")
+    assert rows.index_of(MONEY_ROW).row() == 0
+    p._search.setText("oats")
+    assert rows.index_of(MONEY_ROW).row() < 0
+    p.show_kind("storage")
+    assert rows.index_of(MONEY_ROW).row() < 0
+
+
 # ── what can only be looked at ─────────────────────────────────────────
 
 
@@ -268,7 +293,7 @@ def test_special_goods_and_key_items_can_only_be_looked_at(make, of, title,
     assert not p._doc.changes() and p._doc.item(it.id) is not None
     slot = p._list.currentIndex()
     p._list.entries.show(p._in_group(p._entries()["bag"]), set())
-    assert slot.row() < 4                   # they go first
+    assert slot.row() < 5                   # they go first, after the money
 
 
 def test_what_the_game_writes_about_it_is_there(make, monkeypatch):

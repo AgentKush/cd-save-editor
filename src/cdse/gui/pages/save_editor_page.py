@@ -299,7 +299,7 @@ class SaveEditorPage(QWidget):
         parts.headline(first)
         inside.addWidget(first)
         for text in (
-                "save.page.start_experimental",
+                "save.page.start_experimental", "save.page.start_old_save",
                 "save.page.start_close_game", _STEAM,
                 "save.page.start_no_cross_save"):
             line = QHBoxLayout()
@@ -1060,7 +1060,23 @@ class SaveEditorPage(QWidget):
                 said=", ".join(filter(None, (
                     shown.kind, shown.new and tr("save.page.slot_new"),
                     shown.unread and tr("save.page.slot_unread"))))))
+        if (money := self._money_entry(text)) is not None:
+            out[BAG].insert(0, money)       # first, to be found at once
         return out
+
+    def _money_entry(self, text: str) -> Slot | None:
+        """The money's slot in the bag. The game has one there too, but where
+        in the list it stands isn't known."""
+        doc = self._doc
+        if doc.coins is None:
+            return None
+        title, said = tr(_KINDS[MONEY]), S.money_text(doc.coins)
+        name = f"{title} {said}".casefold()
+        if not all(w in name for w in text.casefold().split()):
+            return None
+        look = doc.shown_money()
+        return Slot(D.ITEMS, MONEY_ROW, title, said, S.COPPER,
+                    count=look.count, look=look, said=look.kind)
 
     def _in_group(self, rows: list[D.Entry]) -> list[D.Entry]:
         """Those in the group that is looked at."""
@@ -1088,9 +1104,12 @@ class SaveEditorPage(QWidget):
         doc = self._doc
         if self._kind not in _PLACES:
             return set()
-        return {_row(it.id) for it in (
+        rows = {_row(it.id) for it in (
             doc.bag if self._kind == BAG else doc.storage)
             if it.changed or it.moved}
+        if self._kind == BAG and doc.money is not None and doc.money.changed:
+            rows.add(MONEY_ROW)
+        return rows
 
     def _show_place(self) -> None:
         """How full the bag or the storage is, and what can move there."""
@@ -1116,7 +1135,8 @@ class SaveEditorPage(QWidget):
         self._move.setText(tr("save.page.move_back" if back
                               else "save.page.move_to_storage"))
         # not for what is worn or can only be looked at
-        self._move.setVisible(back or self._part() == BAG and not (
+        self._move.setVisible(back or self._part() == BAG
+                              and row != MONEY_ROW and not (
             it is not None and it.only_shown))
         self._move.setEnabled(it is not None)
         self._show_free()
@@ -1236,9 +1256,10 @@ class SaveEditorPage(QWidget):
                 if slots > 1:
                     notes = (tr("save.page.money_slots", slots=f"{slots:,}",
                                 silver=f"{stack // 100:,}"),)
-            more = (place := _place_section(doc), _stock_section(
-                doc, self._no_items and self.game()[0] is not None))
-            self._camp_titles.add(place.title)
+            if self._kind == MONEY:         # in the bag it is only a slot
+                more = (place := _place_section(doc), _stock_section(
+                    doc, self._no_items and self.game()[0] is not None))
+                self._camp_titles.add(place.title)
         else:
             it = doc.item(card)
             title, key, note = it.title, it.key, it.note
@@ -1290,6 +1311,9 @@ class SaveEditorPage(QWidget):
             self._editor.show_record(m, {})
 
     def _dress(self) -> None:
+        if self._kind == BAG and self._card() == S.MONEY:
+            self._editor.dress(self._doc.shown_money())
+            return
         it = self._doc.item(self._card())
         self._editor.dress(self._doc.shown(it) if it is not None else None)
 
@@ -1333,7 +1357,8 @@ class SaveEditorPage(QWidget):
         for kind in _PLACES:
             at = self._at[kind]
             it = self._doc.item(_card_of(at)) if at is not None else None
-            if at is not None and (it is None or _kind_of(it) != kind):
+            if at not in (None, MONEY_ROW) and (
+                    it is None or _kind_of(it) != kind):
                 self._at[kind] = None       # it was undone, or moved
                 self._show_item()
         if self._at[WORN] == K.AMMO and self._doc.ammo is None:
@@ -1792,7 +1817,8 @@ class SaveEditorPage(QWidget):
             return
         places = {kind: self._doc.place_of(_card_of(at)) for kind in _PLACES
                   if (at := self._at[kind]) is not None
-                  and at < SPECIAL_ROW}     # those stay as they are
+                  # those stay as they are
+                  and at != MONEY_ROW and at < SPECIAL_ROW}
         self._map.saved(self._doc)
         mod = self._doc.bag_change and self._doc.bag_needs_mod
         self._doc, _backup = task.result

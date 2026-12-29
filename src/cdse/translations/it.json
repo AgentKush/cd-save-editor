@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Chiudi il gioco prima di modificare un salvataggio.",
   "save.page.start_experimental": "Questa funzione è sperimentale. Nel gioco si sono visti funzionare il denaro modificato, gli oggetti aggiunti e i Punti nodali dell'Abisso aperti. Un giocatore ha completato tutte le missioni e 8 sfide sigillate nel Diario, e il salvataggio si è caricato. {app} lascia a te alcune missioni principali, perché possono far sì che il gioco ti disconnetta. Nessuno ha ancora provato nel gioco le abilità gratuite, i nomi, la Fiducia, il Deposito personale, una borsa più grande, un personaggio spostato nell'accampamento, le Stele dell'Abisso o il resto del Diario. {app} conserva un backup ogni volta che salvi, e puoi ripristinarlo qui.",
   "save.page.start_no_cross_save": "Non usare Cross-Save con un salvataggio modificato qui.",
+  "save.page.start_old_save": "Torni dopo molto tempo? Carica il tuo vecchio salvataggio nel gioco e salvalo lì prima di modificarlo qui. Così avrà i nuovi contenuti del gioco e i DLC che hai comprato nel frattempo.",
   "save.page.stays_in_bag": "{item} resta nella tua borsa.",
   "save.page.steam_asks": "Al prossimo avvio del gioco, Steam potrebbe chiedere quale salvataggio tenere. Scegli quello su questo computer, non quello nel cloud.",
   "save.page.storage_goes_back": "Il tuo Deposito personale tornerà a {n} spazi quando salvi.",

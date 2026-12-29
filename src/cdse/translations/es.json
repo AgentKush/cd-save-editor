@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Cierra el juego antes de cambiar una partida.",
   "save.page.start_experimental": "Esto es experimental. Se ha visto funcionar en el juego el dinero cambiado, los objetos añadidos y los Nexos del Abismo abiertos. Un jugador completó todas las misiones y 8 desafíos sellados del Diario, y la partida se cargó. {app} te deja a ti unas pocas misiones principales, porque pueden hacer que el juego cierre tu sesión. Nadie ha probado todavía en el juego las habilidades gratis, los nombres, la Confianza, el Almacén personal, una bolsa más grande, un personaje llevado al campamento, los Monolitos del Abismo ni el resto del Diario. {app} guarda una copia de seguridad cada vez que guardas, y puedes restaurarla aquí.",
   "save.page.start_no_cross_save": "No uses el guardado cruzado con una partida que hayas editado aquí.",
+  "save.page.start_old_save": "¿Vuelves después de mucho tiempo? Carga tu partida antigua en el juego y guárdala allí antes de cambiarla aquí. Así tendrá el contenido nuevo del juego y los DLC que hayas comprado desde entonces.",
   "save.page.stays_in_bag": "{item} se queda en tu bolsa.",
   "save.page.steam_asks": "La próxima vez que inicies el juego, Steam puede preguntarte qué partida conservar. Elige la de este ordenador, no la de la nube.",
   "save.page.storage_goes_back": "Tu Almacén personal vuelve a {n} espacios cuando guardes.",

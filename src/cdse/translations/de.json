@@ -343,6 +343,7 @@
   "save.page.start_close_game": "Schließe das Spiel, bevor du einen Spielstand änderst.",
   "save.page.start_experimental": "Das hier ist experimentell. Geändertes Geld, hinzugefügte Gegenstände und geöffnete Abyss-Nexus haben im Spiel nachweislich funktioniert. Ein Spieler hat alle Quests und 8 versiegelte Herausforderungen im Tagebuch abgeschlossen, und der Spielstand ließ sich laden. Ein paar Hauptquests überlässt {app} dir, weil sie dazu führen können, dass das Spiel dich abmeldet. Kostenlose Fähigkeiten, Namen, Vertrauen, Privates Lager, eine größere Tasche, einen ins Camp versetzten Charakter, Abyss-Grenzsteine und den Rest des Tagebuchs hat dort noch niemand ausprobiert. {app} macht bei jedem Speichern ein Backup, das du hier wiederherstellen kannst.",
   "save.page.start_no_cross_save": "Verwende Cross-Save nicht mit einem Spielstand, den du hier bearbeitet hast.",
+  "save.page.start_old_save": "Kommst du nach langer Zeit zurück? Lade deinen alten Spielstand im Spiel und speichere ihn dort, bevor du ihn hier änderst. Dann enthält er die neuen Inhalte des Spiels und alle DLCs, die du seitdem gekauft hast.",
   "save.page.stays_in_bag": "{item} bleibt in deiner Tasche.",
   "save.page.steam_asks": "Beim nächsten Spielstart fragt Steam vielleicht, welcher Spielstand behalten werden soll. Wähle den auf diesem Computer, nicht den aus der Cloud.",
   "save.page.storage_goes_back": "Dein Privates Lager geht auf {n} Plätze zurück, wenn du speicherst.",
