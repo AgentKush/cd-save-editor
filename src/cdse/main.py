@@ -146,7 +146,9 @@ def main() -> int:
         for i, page in enumerate([*window.pages, window.save_editor]):
             QTimer.singleShot(1000 * (i + 1),
                               lambda page=page: window.switchTo(page))
-        QTimer.singleShot(6000, window.close)
+        # a slow computer needs its time to get an update
+        slow = update.trial() and "--updated" not in sys.argv
+        QTimer.singleShot(60_000 if slow else 6000, window.close)
     if "--updated" in sys.argv:
         window.updates.tell_done()
     elif updates.at_start() and ("--check" not in sys.argv
