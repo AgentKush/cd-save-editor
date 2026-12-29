@@ -346,6 +346,42 @@ def test_a_saved_change_leaves_them_as_they_were(make):
     assert (done.special, done.key_items) == (doc.special, doc.key_items)
 
 
+def test_everything_can_be_marked_as_seen(make):
+    doc = make()
+    assert doc.marked == 2                  # one in the bag, a special good
+    assert doc.shown(_of(doc, WOOL)).new
+    doc.mark_seen()
+    assert doc.seen and not doc.shown(_of(doc, WOOL)).new
+    one, = doc.changes()
+    doc.undo(one.id)
+    assert not doc.seen and doc.shown(_of(doc, WOOL)).new
+    with pytest.raises(S.SaveProblem):
+        S.save(doc)                         # nothing is left to save
+    doc.mark_seen()
+    doc.set(_of(doc, WOOL).id, S.COUNT, 5)
+    doc.move(_of(doc, STEW).id)
+    new = doc.add(Y.AXE)
+    assert not doc.shown(doc.item(new)).new
+    done, _backup = S.save(doc)
+    assert done.marked == 0 and not done.changes()
+    assert not any(it.new for it in (
+        *done.bag, *done.storage, *done.special, *done.key_items))
+    assert _of(done, WOOL).count == 5
+    # what is worn isn't touched
+    assert [it.new for it in done.worn] == [it.new for it in doc.worn]
+
+
+def test_a_new_thing_that_goes_to_the_storage_is_seen_too(make):
+    doc = make(items=[Y.item(1, 58, 250_000, 0),
+                      Y.item(STEW, 23, 1, 4, _isNewMark=1)])
+    assert doc.marked == 2
+    doc.mark_seen()
+    doc.move(_of(doc, STEW).id)
+    done, _backup = S.save(doc)
+    assert done.marked == 0
+    assert [it.new for it in done.storage if it.key == STEW] == [False]
+
+
 def test_an_opened_save_comes_back_the_same(make):
     doc = make()
     for it in (*doc.listed(), *doc.worn):

@@ -116,6 +116,9 @@ _CAMP = C.CARD, C.FULL
 _GO = L.CARD, L.GO
 #: the change of the bag's size
 _SIZE = B.CARD, B.SLOTS
+#: "everything was seen": no thing has the "!" of a new one any more
+SEEN = "seen"
+_ALL_SEEN = SEEN, SEEN
 #: that the character is put in the camp, by which one it is
 _MOVED_TO = {L.HILL.name: "save.save.change_place_hill",
              L.CITY.name: "save.save.change_place_city"}
@@ -629,6 +632,14 @@ class OpenSave:
             kind: self._read_shown(kind, name, inventory)
             for kind, name in ((K.SPECIAL_GOODS, "special"),
                                (K.KEY_ITEMS, "key"))}
+        #: where the things with the "!" of a new one are, in all the places
+        #: that are shown
+        self._marked = [
+            (block, "_inventorylist", i, "_itemList", j)
+            for i, b in enumerate(inventory.list("_inventorylist"))
+            if b.int("_inventoryKey") in (BAG, STORAGE, *self._shown_only)
+            for j, x in enumerate(b.list("_itemList"))
+            if x.type.name == "ItemSaveData" and x.int("_isNewMark", 0)]
         #: the knowledge the player has, for the '?'
         self._read = {x.int("_key") for b in body.blocks
                       if b.type.name == "KnowledgeSaveData"
@@ -1527,7 +1538,7 @@ class OpenSave:
             return replace(look, sockets=it.sockets, uses=of.uses)
         return replace(
             look, count=it.count if of.stack > 1 or it.count > 1 else None,
-            sign=of.sign, cage=of.cage, new=it.new,
+            sign=of.sign, cage=of.cage, new=it.new and not self.seen,
             unread=bool(of.reads) and self._read.isdisjoint(of.reads),
             slots=K.slots_for(of.stack, it.count))
 
@@ -1546,6 +1557,22 @@ class OpenSave:
         return K.Shown(K.colour(of, BAG), of.tabs, of.kind,
                        count=n // 100 or n, sign=of.sign, cage=of.cage,
                        slots=K.slots_for(of.stack, n))
+
+    @property
+    def seen(self) -> bool:
+        """Whether the changes take the "!" from everything."""
+        return _ALL_SEEN in self._edits
+
+    @property
+    def marked(self) -> int:
+        """How many things have the "!" of a new one in the save."""
+        return len(self._marked)
+
+    def mark_seen(self) -> None:
+        """Take the "!" from all things in the bag and the storage, what is
+        added here too."""
+        if self._marked or self._added:
+            self._edits[_ALL_SEEN] = 1
 
     def fill(self) -> K.Fill:
         """The numbers under the bag with the changes."""
@@ -1721,6 +1748,10 @@ class OpenSave:
                     if value > self.bag_most else tr(
                     "save.save.change_bag", before=before, after=after),
                     card))
+                continue
+            if card == SEEN:
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.save.change_seen"), card))
                 continue
             s = self._setting(card, name)
             if card == MONEY:
@@ -2188,7 +2219,7 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
                for card, slot in moves.items()]
     for (card, name), value in edits.items():
         if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD)) \
-                or card in (C.CARD, L.CARD, B.CARD):
+                or card in (C.CARD, L.CARD, B.CARD, SEEN):
             continue
         block, bags, nth, items, i = doc._at[card]
         x = body.blocks[block].list(bags)[nth].list(items)[i]
@@ -2201,8 +2232,19 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         x.values[at] = new
         if card not in moves:               # that goes with the whole thing
             wanted[(*doc._at[card], stored)] = (old, new)
+    if _ALL_SEEN in edits:
+        gone = {(*doc._path, i) for _x, i, _was, _slot in leaving}
+        for path in doc._marked:
+            block, bags, nth, items, i = path
+            x = body.blocks[block].list(bags)[nth].list(items)[i]
+            old = x.raw("_isNewMark")
+            # the game leaves it out of what was seen
+            x.values[x.type.index["_isNewMark"]] = None
+            if path not in gone:            # that goes with the whole thing
+                wanted[(*path, "_isNewMark")] = old, None
     if added or leaving:
-        wanted |= _put_things(doc, body, added, leaving)
+        wanted |= _put_things(
+            doc, body, added, leaving, _ALL_SEEN in edits)
     if (slots := edits.get(_SIZE)) is not None:
         block, bags, nth, _ = doc._path
         x, at = body.blocks[block].list(bags)[nth], "_varyExpandSlotCount"
@@ -2236,12 +2278,13 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
 
 
 def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
-                leaving: list[tuple[F.Obj, int, F.Obj, int]]
+                leaving: list[tuple[F.Obj, int, F.Obj, int]], seen: bool
                 ) -> dict[tuple, tuple]:
     """Take the things that are ``leaving`` out of the bag and put them in the
     storage, each with all it has, then put in what is ``added``. Of one that
     leaves this wants itself, its place in the bag, how it was there, and its
-    new slot. What comes back are the differences there must be."""
+    new slot. ``seen`` leaves the "!" off what is new. What comes back are
+    the differences there must be."""
     out: dict[tuple, tuple] = {}
     lists: dict[int, list[F.Obj]] = {}
     paths = {BAG: doc._path, STORAGE: doc._chest_path}
@@ -2266,9 +2309,12 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
         if a.number in numbers:
             raise F.UnknownSave("a new item's number is taken")
         numbers.add(a.number)
-        put.append((a.place, a.slot, I.new_item(
+        x = I.new_item(
             body.types, a.offer, number=a.number, slot=a.slot, count=a.count,
-            level=a.level, when=doc._about.when)))
+            level=a.level, when=doc._about.when)
+        if seen:
+            x.values[x.type.index["_isNewMark"]] = None
+        put.append((a.place, a.slot, x))
     for place, slot, x in put:
         things = lists[place]
         if slot in {y.int("_slotNo") for y in things} \

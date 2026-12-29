@@ -517,8 +517,11 @@ class SaveEditorPage(QWidget):
         foot.setSpacing(12)
         self._group_name = label("", "", 14, bold=True)
         self._keys = label("", "dim", 13)
+        self._seen = button(tr("save.page.mark_seen"), "plain", 28, 12)
+        self._seen.clicked.connect(self.mark_seen)
         foot.addWidget(self._group_name)
         foot.addStretch(1)
+        foot.addWidget(self._seen)
         foot.addWidget(self._keys)
         side.addLayout(foot)
         self._room = _RoomText()
@@ -1128,6 +1131,8 @@ class SaveEditorPage(QWidget):
         self._keys.setText(tr("save.page.key_items_number",
                               n=f"{len(doc.key_items):,}"))
         self._keys.setVisible(kind == BAG)
+        self._seen.setVisible(kind in _PLACES and doc.marked > 0
+                              and not doc.seen)
         row = self._at[kind]
         it = doc.item(_card_of(row)) if kind in _PLACES \
             and row is not None else None
@@ -1524,6 +1529,15 @@ class SaveEditorPage(QWidget):
             self._say(tr("save.page.added_to_storage" if it.stored else
                          "save.page.added_to_bag", item=it.title))
 
+    def mark_seen(self) -> None:
+        """Take the "!" from everything in the bag and the storage."""
+        self._editor.settle()
+        self._doc.mark_seen()
+        self._after_edit()
+        self._show_item()
+        self._list.setFocus()               # the button is gone
+        self._say(tr("save.page.marked_seen"))
+
     def move_item(self) -> None:
         """Move what is chosen to the storage, or take that back."""
         self._editor.settle()
@@ -1717,7 +1731,7 @@ class SaveEditorPage(QWidget):
         the bag's size, a skill, the map, somebody, the Journal, or something
         in the bag or the storage."""
         if kind := {S.MONEY: MONEY, L.CARD: MONEY, C.CARD: STORAGE,
-                    B.CARD: BAG}.get(card):
+                    B.CARD: BAG, S.SEEN: BAG}.get(card):
             self.show_kind(kind)
             if card == L.CARD:
                 self._editor.go_to(tr(PLACE))

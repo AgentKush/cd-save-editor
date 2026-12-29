@@ -741,3 +741,19 @@ def test_the_name_has_the_same_letters_after_a_small_window(make):
     p.resize(1500, 900)
     QTest.qWait(50)
     assert p._editor._name.words.font() == was
+
+
+def test_the_button_marks_everything_as_seen(make):
+    p = make()
+    assert p._seen.isVisible()
+    p._seen.click()
+    spin()
+    assert p._doc.seen and not p._seen.isVisible()
+    change, = p._doc.changes()
+    p._undo(change.id)
+    spin()
+    assert not p._doc.seen and p._seen.isVisible()
+    p.show_kind("storage")
+    assert p._seen.isVisible()
+    p.show_kind("people")
+    assert not p._seen.isVisible()
