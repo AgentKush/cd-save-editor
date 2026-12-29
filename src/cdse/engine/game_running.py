@@ -7,7 +7,7 @@ import ntpath
 
 import psutil
 
-from cdse.platform import IS_WINDOWS
+from cdse.platform import IS_LINUX, IS_WINDOWS
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,7 @@ def find_game_process() -> int | None:
     if not IS_WINDOWS:
         for proc in psutil.process_iter(["pid", "cmdline"]):
             try:
-                line = proc.info.get("cmdline")
-                # in Wine it is a path of Windows, also on Linux
-                if line and ntpath.basename(line[0]).lower() \
-                        in NON_WINDOWS_GAME_EXE_NAMES:
+                if _is_games(proc.info.get("cmdline")):
                     return proc.info["pid"]
             except (psutil.Error, IndexError):
                 continue
@@ -51,6 +48,17 @@ def find_game_process() -> int | None:
     return None
 
 
+def _is_games(line: list[str] | None) -> bool:
+    """Whether a process with this command line is the game. In Wine the
+    first part is a path of Windows, also on Linux. psutil cuts a line that is
+    nothing but that path at its spaces, and "Crimson Desert" has one."""
+    if not line:
+        return False
+    whole, exe, _rest = " ".join(line).lower().partition(".exe")
+    return any(ntpath.basename(path) in NON_WINDOWS_GAME_EXE_NAMES
+               for path in (line[0].lower(), whole + exe))
+
+
 def _dlls():
     psapi = ctypes.WinDLL("psapi", use_last_error=True)
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -64,9 +72,12 @@ def _dlls():
 
 def is_game_running(name: str = GAME_EXE_NAME) -> bool:
     """Whether a process has this name. It asks for the names only, which is
-    fast, and also sees a game that was started as administrator."""
+    fast, and also sees a game that was started as administrator. Linux keeps
+    only the first 15 letters of a name."""
+    end = 15 if IS_LINUX else None
     try:
-        return any((p.info.get("name") or "").lower() == name.lower()
+        return any((p.info.get("name") or "").lower()[:end]
+                   == name.lower()[:end]
                    for p in psutil.process_iter(["name"]))
     except (psutil.Error, OSError) as e:
         logger.debug("is_game_running: %s", e)
