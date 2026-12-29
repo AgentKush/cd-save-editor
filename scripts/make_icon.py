@@ -1,6 +1,6 @@
 """Makes the app's icons out of the emblem: ``assets/icon/app.ico`` for
 Windows and ``app.icns`` for a Mac. Needs Pillow; run it after the emblem
-changed."""
+changed. ``emblem.png`` is ``emblem.svg``, 1024 pixels wide."""
 from pathlib import Path
 
 from PIL import Image

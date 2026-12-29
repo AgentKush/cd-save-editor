@@ -127,9 +127,9 @@ def test_the_emblem_is_gold_in_ink_at_every_size(qapp, px, dpr):
     from PySide6.QtCore import QRectF
     im = _drawn(px, px, lambda p: art.emblem(p, QRectF(0, 0, px, px),
                                              rim=True), dpr)
-    # the sun is gold, there is ink around it, and nothing is cut off
-    sun = im.pixelColor(round(px * dpr * .51), round(px * dpr * .48)).name()
-    assert T.contrast(sun, "#0d0e10") > 7
+    # the hilt is gold, there is ink around it, and nothing is cut off
+    hilt = im.pixelColor(round(px * dpr * .5), round(px * dpr * .387)).name()
+    assert T.contrast(hilt, "#0d0e10") > 7
     some = [im.pixelColor(x, y) for x in range(0, im.width(), 2)
             for y in range(0, im.height(), 2)]
     assert any(c.alpha() == 255 and c.lightness() < 60 for c in some)

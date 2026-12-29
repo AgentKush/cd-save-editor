@@ -132,7 +132,7 @@ def picture(name: str, w: int, h: int) -> QPixmap:
 
 
 #: the emblem's height for its width
-TALL = 740 / 792
+TALL = 1.0
 
 
 @lru_cache(maxsize=16)
