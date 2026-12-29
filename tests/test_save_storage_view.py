@@ -309,7 +309,7 @@ def test_everything_says_it(make):  # noqa: F811
     assert n == len(got.moved) > 1
     assert f"Save Editor moves {n:,} things from your bag to Private Storage" \
         in steps_for(got, str)[0]
-    box = EverythingDialog(got, lambda _w: None, "", p.window())
+    box = EverythingDialog(got, lambda *_a: None, "", p.window())
     box.show()
     try:
         text = seen(box)

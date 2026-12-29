@@ -634,14 +634,18 @@ class EverythingView(QWidget):
 
     # -- doing it -------------------------------------------------------
 
-    def _help_out(self, work: Callable[[Task], object]) -> Task:
-        """A worker for the dialog. It ends by itself."""
+    def _help_out(self, work: Callable[[Task], object],
+                  then: Callable[[], None]) -> Task:
+        """A worker for the dialog. It ends by itself. ``then`` is
+        a slot of the dialog, so it runs on the UI thread. It is connected
+        before the start: a quick worker would be over before it."""
         task = Task(work, self)
         self._helpers.append(task)
 
         def over() -> None:
             self._helpers.remove(task)
             task.deleteLater()
+        task.finished.connect(then)
         task.finished.connect(over, Qt.ConnectionType.QueuedConnection)
         task.start()
         return task
@@ -651,8 +655,8 @@ class EverythingView(QWidget):
         if self._got is None or self._tasks or of != doc.changes_now():
             return
         box = EverythingDialog(
-            self._got, lambda ways: self._help_out(
-                lambda t: self._look(doc, of, ways, t)),
+            self._got, lambda ways, then: self._help_out(
+                lambda t: self._look(doc, of, ways, t), then),
             self._family, self.window())
         try:
             if box.exec() and box.got is not None and box.got.new \
@@ -671,8 +675,8 @@ class EverythingDialog(_Bulk):
     _LAST = "save.all.experimental"
 
     def __init__(self, first: E.Everything,
-                 start: Callable[[E.Ways], Task], family: str,
-                 parent: QWidget):
+                 start: Callable[[E.Ways, Callable[[], None]], Task],
+                 family: str, parent: QWidget):
         super().__init__(tr("save.all.ask_title"), tr("save.all.ask_yes"),
                          family, parent)
         self._start = start
@@ -734,9 +738,7 @@ class EverythingDialog(_Bulk):
         ways = self.ways
         if ways not in self._all:
             if ways not in self._tasks:
-                task = self._tasks[ways] = self._start(ways)
-                # a slot of this object, so it runs on the UI thread
-                task.finished.connect(self._ready)
+                self._tasks[ways] = self._start(ways, self._ready)
             self._say(tr("save.all.ask_working_out"))
             self._end_with("")
             self.yesButton.setEnabled(False)

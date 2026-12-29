@@ -949,14 +949,18 @@ class JournalView(QWidget):
         """What moves out of the bag when ``n`` things have to make room."""
         return [it.title for it in self._doc.first_to_move(n)]
 
-    def _help_out(self, work: Callable[[Task], object]) -> Task:
-        """A worker for a dialog. It ends by itself."""
+    def _help_out(self, work: Callable[[Task], object],
+                  then: Callable[[], None]) -> Task:
+        """A worker for a dialog. It ends by itself. ``then`` is
+        a slot of the dialog, so it runs on the UI thread. It is connected
+        before the start: a quick worker would be over before it."""
         task = Task(work, self)
         self._helpers.append(task)
 
         def over() -> None:
             self._helpers.remove(task)
             task.deleteLater()
+        task.finished.connect(then)
         task.finished.connect(over, Qt.ConnectionType.QueuedConnection)
         task.start()
         return task

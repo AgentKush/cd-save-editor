@@ -551,6 +551,28 @@ def test_the_page_asks_for_cressets(page):  # noqa: F811
     assert "1 Abyss Cresset can't be completed in this round" in said[1]
 
 
+def test_a_worker_over_before_anybody_listens(page, monkeypatch):  # noqa: F811
+    """The question would say that it is working it out for ever."""
+    from cdse.gui.pages.widgets import Task
+    start = Task.start
+
+    def at_once(task) -> None:
+        start(task)
+        task.wait()
+    p = page()
+    show(p, "everything")
+
+    def tick(box):
+        monkeypatch.setattr(Task, "start", at_once)
+        box._lit.setChecked(True)
+        try:
+            wait(lambda: box.got is not None)
+        finally:
+            box.cancelButton.click()
+    assert ask(p, tick)
+    assert p._everything._got is not None
+
+
 def test_the_page_shows_it_and_does_it(page):  # noqa: F811
     p = page()
     show(p, "everything")

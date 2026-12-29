@@ -20,6 +20,7 @@ from cdse.engine import quest_edits as E
 from cdse.gui.pages import journal_view as V
 from cdse.gui.pages import quest_dialogs as D
 from cdse.gui.pages.quest_tree_view import ENDS, STARTS_ANEW
+from cdse.gui.pages.widgets import Task
 from tests import journal_synthetic as Q
 from tests import map_synthetic as P
 from tests import save_editor_synthetic as Y
@@ -517,6 +518,28 @@ def test_a_main_quest_apart_from_those_to_play(make, answer, scene):  # noqa: F8
     assert "The main story comes to A New Camp and The Traitor Falls" \
         in said[0]
     assert "No main quest can be completed" not in said[0]
+
+
+def test_a_worker_over_before_anybody_listens(make, monkeypatch):  # noqa: F811
+    """The window would say that it is working it out for ever."""
+    _p, q = opened(make)
+    start = Task.start
+
+    def at_once(task) -> None:
+        start(task)
+        task.wait()
+    shown = []
+
+    def exec_(box) -> int:
+        box.show()
+        wait(lambda: box.got is not None, 10)
+        shown.append(box)
+        box.done(0)
+        return 0
+    monkeypatch.setattr(D.AllDialog, "exec", exec_)
+    monkeypatch.setattr(Task, "start", at_once)
+    click(q.all)
+    assert shown
 
 
 def test_two_that_belong_together(make, answer, scene):  # noqa: F811

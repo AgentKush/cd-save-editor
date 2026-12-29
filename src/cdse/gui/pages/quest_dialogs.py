@@ -441,7 +441,8 @@ class AllDialog(_Ask):
     def __init__(self, work: QuestEdits, name: Callable[[int], str],
                  is_open: Callable[[int], bool], family: str,
                  parent: QWidget,
-                 start: Callable[[Callable[[Task], object]], Task],
+                 start: Callable[[Callable[[Task], object],
+                                  Callable[[], None]], Task],
                  leaves: Leaves = lambda _n: []):
         super().__init__(tr("save.journalui.all_title"),
                          tr("save.journalui.all_yes"), work, name, is_open,
@@ -464,8 +465,8 @@ class AllDialog(_Ask):
         self._show()
         ahead = work.ahead()
         self._task = start(lambda t: {
-            c: ahead(*c) for c in self._CHOICES if not t.cancelled()})
-        self._task.finished.connect(self._ready)
+            c: ahead(*c) for c in self._CHOICES if not t.cancelled()},
+            self._ready)
 
     @property
     def got(self) -> Preview | None:
