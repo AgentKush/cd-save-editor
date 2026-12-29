@@ -1,4 +1,4 @@
-"""The app's icon, on its windows and in the taskbar: the game's own.
+"""The app's icon, on its windows, in them and in the taskbar: the game's own.
 
 It is read from the player's game and kept in the app's folder, because the
 game's program is large and slow to open. A program that was built on a
@@ -17,6 +17,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from cdse.archive import exe_icon
+from cdse.gui.look import art
 from cdse.platform import IS_MACOS, app_data_dir
 
 logger = logging.getLogger(__name__)
@@ -32,11 +33,22 @@ def put_on(app: QApplication) -> None:
     and the app's drawing would stand in the Dock larger than others."""
     kept = _kept()
     if BUILT_IN.is_file():
-        app.setWindowIcon(QIcon(str(BUILT_IN)))
+        _show(app, QIcon(str(BUILT_IN)))
     elif not IS_MACOS:
         own = QIcon(str(_ROOT / "app.ico"))
         game = QIcon(str(kept)) if kept.is_file() else own
-        app.setWindowIcon(own if game.pixmap(32).isNull() else game)
+        if game is own or game.pixmap(32).isNull():
+            app.setWindowIcon(own)
+            art.use_icon(None)
+        else:
+            _show(app, game)
+
+
+def _show(app: QApplication, icon: QIcon) -> None:
+    app.setWindowIcon(icon)
+    art.use_icon(icon)
+    for w in app.allWidgets():
+        w.update()
 
 
 def use_game(app: QApplication, game: Path | None) -> threading.Thread | None:
@@ -46,12 +58,12 @@ def use_game(app: QApplication, game: Path | None) -> threading.Thread | None:
     if IS_MACOS:                    # ``game`` is a folder in the game's bundle
         file = game.parent / "CrimsonDesert_AppIcon.icns"
         if file.is_file() and not (icon := QIcon(str(file))).isNull():
-            app.setWindowIcon(icon)
+            _show(app, icon)
         return None
     if _kept().is_file():
         return None
     done = _Done(app)
-    done.read.connect(lambda: app.setWindowIcon(QIcon(str(_kept()))))
+    done.read.connect(lambda: _show(app, QIcon(str(_kept()))))
     t = threading.Thread(target=_read, daemon=True, name="icon",
                          args=(game / "bin64" / "CrimsonDesert.exe", done))
     t.start()

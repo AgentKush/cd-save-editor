@@ -4,11 +4,13 @@ import struct
 from pathlib import Path
 
 import pytest
-from PySide6.QtGui import QColor, QIcon, QImage
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from cdse.archive import exe_icon
 from cdse.gui import app_icon
+from cdse.gui.look import art
 
 
 def picture(px: int) -> bytes:
@@ -89,7 +91,18 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setattr(app_icon, "BUILT_IN", tmp_path / "game.ico")
     game = tmp_path / "game"
     (game / "bin64").mkdir(parents=True)
-    return game
+    yield game
+    art.use_icon(None)
+
+
+def seal() -> str:
+    """The middle of what the sidebar and the About page show."""
+    im = QImage(40, 40, QImage.Format.Format_ARGB32)
+    im.fill(0)
+    p = QPainter(im)
+    art.emblem(p, QRectF(0, 0, 40, 40), rim=True)
+    p.end()
+    return im.pixelColor(9, 20).name()
 
 
 def colour(app) -> str:
@@ -99,23 +112,23 @@ def colour(app) -> str:
 def test_the_window_gets_it_and_it_is_kept(place, qapp):
     app = QApplication.instance()
     app_icon.put_on(app)
-    assert colour(app) != "#aabb11"
+    assert colour(app) != "#aabb11" != seal()
     exe = place / "bin64" / "CrimsonDesert.exe"
     exe.write_bytes(program([(16, picture(16))]))
     app_icon.use_game(app, place).join(10)
     qapp.processEvents()
-    assert colour(app) == "#aabb11"
+    assert colour(app) == "#aabb11" == seal()
     app.setWindowIcon(QIcon())
     exe.unlink()
     app_icon.put_on(app)                    # the next start
-    assert colour(app) == "#aabb11"
+    assert colour(app) == "#aabb11" == seal()
     assert app_icon.use_game(app, place) is None
 
 
 def test_without_it_the_apps_own_stays(place, qapp):
     app = QApplication.instance()
     app_icon.put_on(app)
-    before = colour(app)
+    before, sealed = colour(app), seal()
     assert app_icon.use_game(app, None) is None
     app_icon.use_game(app, place).join(10)
     qapp.processEvents()
@@ -123,7 +136,7 @@ def test_without_it_the_apps_own_stays(place, qapp):
     (place.parent / "app").mkdir(exist_ok=True)
     (place.parent / "app" / "game.ico").write_bytes(b"broken")
     app_icon.put_on(app)
-    assert colour(app) == before
+    assert (colour(app), seal()) == (before, sealed)
 
 
 @pytest.mark.skipif("CDSE_GAME_DIR" not in os.environ, reason="needs the game")

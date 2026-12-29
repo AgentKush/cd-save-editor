@@ -1,5 +1,6 @@
 """The app's own drawings: the page icons and its name, and two pictures:
-the emblem in ink and gold, and the landscape of an empty page.
+the emblem in ink and gold, and the landscape of an empty page. The game's
+own icon stands in the emblem's place once it was read.
 """
 from __future__ import annotations
 
@@ -161,13 +162,39 @@ def _emblem(px: int, rim: float) -> QPixmap:
     return out
 
 
+#: the game's icon, which stands in the emblem's place
+_icon: QIcon | None = None
+
+
+def use_icon(icon: QIcon | None) -> None:
+    """Draw the game's icon from now on, or with None the app's emblem."""
+    global _icon
+    _icon = icon
+    _game.cache_clear()
+
+
+@lru_cache(maxsize=16)
+def _game(px: int) -> QPixmap:
+    """The game's icon ``px`` wide, made from its largest picture."""
+    if _icon is None:
+        return QPixmap()
+    size = max(_icon.availableSizes(), key=lambda s: s.width(), default=None)
+    if size is None:
+        return QPixmap()
+    return QPixmap.fromImage(_icon.pixmap(size, 1.0).toImage().scaled(
+        px, px, Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation))
+
+
 def emblem(p: QPainter, r: QRectF, *, rim: bool) -> None:
-    """The app's emblem in the middle of ``r``, at the real pixels of what it
-    is drawn on, so that it is sharp at every zoom."""
+    """The game's icon or the app's emblem in the middle of ``r``, at the real
+    pixels of what it is drawn on, so that it is sharp at every zoom."""
     dpr = p.device().devicePixelRatioF()
-    wide = min(r.width(), r.height() / TALL)
-    pm = _emblem(max(8, round(wide * dpr)), min(1.6, .8 + wide / 300) * dpr
-                 if rim else 0)
+    pm = _game(max(8, round(min(r.width(), r.height()) * dpr)))
+    if pm.isNull():
+        wide = min(r.width(), r.height() / TALL)
+        pm = _emblem(max(8, round(wide * dpr)),
+                     min(1.6, .8 + wide / 300) * dpr if rim else 0)
     if pm.isNull():
         return
     w, h = pm.width() / dpr, pm.height() / dpr
