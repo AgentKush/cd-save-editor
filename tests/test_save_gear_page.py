@@ -25,8 +25,11 @@ from tests.test_save_gear import BAG, GEAR, STRAY, has_dlc, worn
 pytestmark = pytest.mark.save_editor
 
 
+REAL_ASK = SP.SaveEditorPage._ask
+
+
 @pytest.fixture
-def page(make, monkeypatch):  # noqa: F811
+def page(make, monkeypatch, ask):  # noqa: F811
     has_dlc(monkeypatch, True)
 
     def page(width: int = WIDE, bag=BAG, gear=GEAR, key=()):
@@ -181,13 +184,14 @@ def test_saving_keeps_the_page_on_what_is_there(page):
     assert not p._card() or p._doc.item(p._card()) is not None
 
 
-def test_the_question_can_be_answered(page):
+def test_the_question_can_be_answered(page, monkeypatch):
+    monkeypatch.setattr(SP.SaveEditorPage, "_ask", REAL_ASK)
     p = page(key=[Y.item(Y.QUEST, 31, 1, 2)])
     pick(p, p._doc.key_items[0].id)
 
     def close() -> None:
         box = p.window().findChild(SP.MessageBox)
-        assert box.yesButton.text() == "Remove"
+        assert box.yesButton.text() == "Delete"
         box.yesButton.click()
     QTimer.singleShot(200, close)
     p._remove.click()
@@ -289,3 +293,52 @@ def test_gear_of_the_story_is_said_to_go_to_the_key_items(page, monkeypatch):
         "When you save, Sword of the Wolf goes here: Key Items.")
     assert p._doc.place_of("worn/0")[1] == 5
 
+
+def test_what_is_worn_has_no_button_to_delete_it(page, ask):
+    asked, says = ask
+    p = page(gear=[*GEAR, worn(STRAY, 13, 15)])
+    pick(p, "worn/0")
+    assert p._remove.isHidden() and p._wear.text() == "Take off"
+    pick(p, f"worn/{len(GEAR)}")            # that can't come off
+    assert not p._remove.isHidden()
+    pick(p, "bag/0")
+    p._wear.click()
+    p._go_to("bag/0")
+    assert p._remove.isHidden()
+    p.discard()
+    pick(p, "bag/0")
+    says[0] = False
+    p._remove.click()
+    assert p._remove.text() == "Delete" and not p._doc.changes()
+    assert "for good" in asked[0][1] and "quest" not in asked[0][1]
+
+
+def test_a_full_bag_says_that_it_goes_to_the_storage(page):
+    p = page(bag=[Y.item(Y.GEM, 100 + i, 1, i) for i in range(50)])
+    pick(p, "worn/0")
+    p._wear.click()
+    assert "no room for Sydmon Sword in your bag" in said(p)
+    assert p._part() == "storage" and p._card() == "worn/0"
+    assert not p._wear.isHidden() and p._move.isHidden()
+    p._wear.click()
+    assert not p._doc.changes()
+
+
+def test_what_comes_off_is_shown_where_it_went(page):
+    p = page()
+    p._search.setText("ring")
+    pick(p, "worn/0")
+    p._wear.click()
+    assert p._part() == "bag" and p._card() == "worn/0"
+    assert "goes to your bag when you save" in said(p)
+    row = p._list.entries.index_of(SP._row("worn/0"))
+    assert row.row() >= 0 and row == p._list.currentIndex()
+
+
+def test_a_swap_says_what_goes_to_the_storage(page):
+    p = page(bag=[*(Y.item(Y.GEM, 100 + i, 1, i) for i in range(50)),
+                  Y.item(Y.SWORD, 21, 1, 300)])
+    pick(p, "bag/50")
+    p._wear.click()
+    assert "is on" in said(p) or "Sydmon Sword" in said(p)
+    assert "no room for Sydmon Sword in your bag" in said(p)

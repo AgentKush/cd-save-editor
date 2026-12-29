@@ -2,7 +2,7 @@
 
 Changes your own Crimson Desert saves: items and their numbers, the bag and
 storage, skills, quests, the map, the journal, people, the camp, your looks and
-more. You can put gear on and take it off, and remove items, also ones that a
+more. You can put gear on and take it off, and delete items, also ones that a
 mod left behind. It is meant to help you finish the game to 100 %.
 
 It is free, made by players, and not connected with Pearl Abyss.

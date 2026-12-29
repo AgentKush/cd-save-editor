@@ -1080,7 +1080,8 @@ class SaveEditorPage(QWidget):
                 D.ITEMS, _row(it.id), it.title, line and tr(
                     line, count=f"{it.count:,}", level=it.refine), it.key,
                 tag=tr("save.page.tag_added") if it.added else
-                tr("save.page.tag_moved") if it.moved else
+                tr("save.page.tag_moved") if it.moved or not it.worn
+                and it.id.startswith("worn/") else
                 tr("save.page.tag_moves") if it.id in leaves else "",
                 count=it.count, refine=it.refine, look=shown,
                 said=", ".join(filter(None, (
@@ -1184,9 +1185,13 @@ class SaveEditorPage(QWidget):
         self._wear.setText(tr("save.page.take_off" if it is not None
                               and it.worn else "save.page.put_on"))
         self._wear.setVisible(it is not None and (
-            it.worn or not it.stored
+            it.worn or (not it.stored or card.startswith("worn/"))
             and self._catalog is not None and self._is_gear(it.key)))
-        self._remove.setVisible(it is not None and self._catalog is not None)
+        # what is worn only has to come off: it is too easy to delete it
+        # when only that was meant
+        self._remove.setVisible(it is not None and self._catalog is not None
+                                and not (it.worn and self._doc.comes_off(
+                                    card)))
 
     def _is_gear(self, key: int) -> bool:
         return bool(G.fit(self._catalog, key).slots)
@@ -1340,7 +1345,7 @@ class SaveEditorPage(QWidget):
                        if it.only_shown == K.SPECIAL_GOODS else
                        "save.page.key_item" if it.only_shown else
                        "save.page.in_bag")
-            if it.moved:
+            if it.moved or own and it.stored:
                 about = tr("save.page.moves_to_storage")
             elif it.id in {x.id for x in doc.making_room()}:
                 about = tr("save.page.moves_for_rewards")
@@ -1667,6 +1672,7 @@ class SaveEditorPage(QWidget):
         if it.worn:
             if self._do(lambda: self._doc.take_off(card)):
                 self._follow(card)
+                self._go_to(card)           # so that it is seen there
                 self._say(self._what_came(card, it.title))
             return
         slots = self._doc.wear_slots(card)
@@ -1688,9 +1694,12 @@ class SaveEditorPage(QWidget):
     def wear_in(self, card: str, slot: int | None) -> None:
         """Put something on in this slot, or in the only one there is."""
         title = self._doc.item(card).title
+        there = {it.id for it in self._doc.storage}
         if self._do(lambda: self._doc.wear(card, slot)):
             self._follow(card)
-            self._say(self._what_came(card, title))
+            self._say(" ".join((self._what_came(card, title), *(
+                tr("save.page.off_to_storage", item=it.title)
+                for it in self._doc.storage if it.id not in there))))
 
     def _what_came(self, card: str, title: str) -> str:
         """What putting something on or taking it off comes to."""
@@ -1704,7 +1713,8 @@ class SaveEditorPage(QWidget):
                 "save.page.special_good" if it.only_shown == K.SPECIAL_GOODS
                 else "save.page.key_items"))
         else:
-            said = tr("save.page.goes_to_bag", item=title)
+            said = tr("save.page.off_to_storage" if it.stored else
+                      "save.page.goes_to_bag", item=title)
         return " ".join((said, tr("save.page.not_tried")))
 
     def remove_item(self) -> None:
@@ -1717,10 +1727,13 @@ class SaveEditorPage(QWidget):
         if why := self._doc.why_not_remove(card):
             self._say(why, "bad")
             return
-        # a quest may wait for those, and nobody sells them
-        if self._doc.asks_first(card) and not self._ask(
-                tr("save.page.remove_ask", item=it.title),
-                tr("save.page.remove_key"), tr("save.page.remove")):
+        # a quest may wait for some, and nobody sells them
+        if not it.added and not self._ask(
+                tr("save.page.remove_ask", item=it.title), " ".join((
+                    tr("save.page.remove_text"),
+                    tr("save.page.remove_key" if self._doc.asks_first(card)
+                       else "save.page.remove_backup"))),
+                tr("save.page.remove")):
             return
         if self._do(lambda: self._doc.remove(card)):
             self._follow(card)

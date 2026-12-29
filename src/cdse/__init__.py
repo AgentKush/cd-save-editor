@@ -1,6 +1,6 @@
 """An editor for your own Crimson Desert saves, for Windows and macOS."""
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
 #: the app's name: on the window, the program file and the folder for its data
 APP_NAME = "Crimson Desert Save Editor"

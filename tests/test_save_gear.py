@@ -109,8 +109,8 @@ def test_anything_can_be_taken_out(folder):
         with pytest.raises(S.SaveProblem):
             doc.remove(card)
     assert [c.text for c in doc.changes()] == [
-        "Oats: 40 removed", "Old Ring: removed", f"Item {STRAY}: removed",
-        "Silver Spoon: removed", "Long Hair Hide: 9 removed"]
+        "Oats: 40 deleted", "Old Ring: deleted", f"Item {STRAY}: deleted",
+        "Silver Spoon: deleted", "Long Hair Hide: 9 deleted"]
     assert doc.bag_used == 5 and not doc.storage_used
     done, backup = S.save(doc)
     after = by_number(done)
@@ -557,6 +557,114 @@ def test_an_empty_place_among_the_worn_gear_is_no_slot(folder):
     doc = made(folder, BAG, [nothing, *GEAR[1:]])
     doc.wear("bag/0")
     assert [it.worn_at for it in S.save(doc)[0].worn] == [0, 10]
+
+
+# ── a bag without room ─────────────────────────────────────────────────
+
+FULL = [Y.item(Y.GEM, 100 + i, 1, i) for i in range(50)]
+STORE = [Y.item(Y.HIDE, 34, 9, 0)]
+
+
+def test_what_comes_off_goes_to_the_storage_when_the_bag_is_full(folder):
+    doc = made(folder, FULL, GEAR, [quick(5, Y.SWORD, 11)], chest=STORE)
+    doc.take_off("worn/0")
+    it = doc.item("worn/0")
+    assert it.stored and not it.worn and not it.moved
+    assert doc.place_of("worn/0") == (1, S.STORAGE)
+    assert doc.in_slot(1, S.STORAGE) == "worn/0"
+    assert it.id in [x.id for x in doc.storage]
+    assert it.id not in [x.id for x in doc.bag]
+    assert doc.storage_used == 2 and doc.bag_used == 50
+    was = by_number(doc).keys()
+    done, _backup = S.save(doc)
+    assert [(x.key, done.slot_of(x.id)) for x in done.storage] == [
+        (Y.HIDE, 0), (Y.SWORD, 1)]
+    assert by_number(done).keys() == was and len(done.worn) == len(GEAR) - 1
+    # and it can be taken back
+    doc = made(folder, FULL, GEAR, chest=STORE)
+    doc.take_off("worn/0")
+    assert doc.wear_slots("worn/0") == (0,)
+    doc.wear("worn/0")
+    assert not doc.changes()
+
+
+def test_a_bag_that_big_stacks_fill_counts_as_full(folder):
+    doc = made(folder, [Y.item(Y.OATS, 21, 100 * 60, 0)], GEAR, chest=STORE)
+    assert doc.bag_used == 1 and doc.fill().split > doc.bag_size
+    doc.take_off("worn/0")
+    assert doc.place_of("worn/0")[1] == S.STORAGE
+    doc = made(folder, [Y.item(Y.OATS, 21, 100 * 60, 0)], GEAR)
+    assert "the game counts" in doc.why_not_take_off("worn/0")
+
+
+def test_nothing_comes_off_when_there_is_no_room_at_all(folder, monkeypatch):
+    doc = made(folder, FULL, GEAR)          # and there is no storage
+    why = doc.why_not_take_off("worn/0")
+    assert "stays on" in why and "bag is full" in why
+    with pytest.raises(S.SaveProblem, match="stays on"):
+        doc.take_off("worn/0")
+    assert not doc.changes() and doc.wearing(0)
+    doc = made(folder, FULL, GEAR, chest=STORE)
+    monkeypatch.setattr(S.OpenSave, "storage_fills", 1)
+    assert "first 1 slots" in doc.why_not_take_off("worn/0")
+    monkeypatch.setattr(S.OpenSave, "_stores", lambda *_a: (False, 1, False))
+    assert doc.why_not_take_off("worn/0")
+
+
+def test_a_swap_does_not_put_gear_past_the_end_of_the_bag(folder):
+    bag = [*FULL, Y.item(Y.SWORD, 21, 1, 300)]
+    doc = made(folder, bag, GEAR, chest=STORE)
+    doc.wear("bag/50")
+    assert doc.place_of("worn/0") == (1, S.STORAGE)
+    doc = made(folder, bag[1:], GEAR, chest=STORE)
+    doc.wear("bag/49")
+    assert doc.place_of("worn/0") == (0, S.BAG)
+    assert S.save(doc)[0].wearing(0).key == Y.SWORD
+
+
+def test_what_comes_back_to_the_storage_has_its_slot(folder):
+    doc = made(folder, FULL, GEAR, chest=STORE)
+    doc.remove("store/0")
+    doc.take_off("worn/0")
+    assert doc.place_of("worn/0") == (0, S.STORAGE)
+    doc.undo(f"store/0|{S.REMOVED}")
+    assert doc.place_of("worn/0") == (1, S.STORAGE)
+    assert doc.place_of("store/0") == (0, S.STORAGE)
+    doc.move("bag/3")
+    assert doc.place_of("bag/3") == (2, S.STORAGE)
+    was = doc.discard()
+    doc.bring_back(was)
+    assert len(S.save(doc)[0].storage) == 3
+
+
+def test_a_smaller_bag_leaves_nothing_past_its_end(folder):
+    doc = made(folder, [Y.item(Y.SWORD, 21, 1, 70)], GEAR, chest=STORE)
+    doc.set_bag_size(100)
+    doc.wear("bag/0")
+    assert doc.place_of("worn/0") == (70, S.BAG)
+    with pytest.raises(S.SaveProblem, match="Sydmon Sword"):
+        doc.set_bag_size(doc.bag_size)
+
+
+def test_what_was_put_on_can_come_off_with_a_full_bag(folder):
+    doc = made(folder, [Y.item(Y.SWORD, 21), *FULL[1:]], GEAR[1:],
+               chest=STORE)
+    doc.wear("bag/0")
+    doc.take_off("worn/0")
+    assert doc.place_of("worn/0") == (0, S.BAG)
+    doc.take_off("bag/0")
+    assert doc.place_of("bag/0") == (0, S.BAG)
+    assert doc.place_of("worn/0") == (1, S.STORAGE)
+    assert [c.text for c in doc.changes()] == [
+        "Old Ring: taken off, to your Private Storage"]
+    assert len(S.save(doc)[0].storage) == 2
+
+
+def test_only_what_cannot_come_off_is_deleted_while_worn(folder):
+    doc = made(folder, FULL, [*GEAR, worn(STRAY, 13, 15)])
+    assert doc.comes_off("worn/0")          # even if there is no room now
+    assert not doc.comes_off(f"worn/{len(GEAR)}")
+    assert not doc.comes_off("bag/0")
 
 
 # ── the player's own saves ─────────────────────────────────────────────
