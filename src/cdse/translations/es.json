@@ -33,6 +33,7 @@
   "update.at_start": "Buscar al iniciar la aplicación",
   "update.at_start_desc": "Pregunta a GitHub si hay una nueva versión. No envía nada sobre ti ni tus partidas.",
   "update.page": "Abrir la página de descarga",
+  "update.nexus": "Abrir la página de Nexus",
   "update.failed": "La actualización no ha funcionado y la aplicación sigue como estaba. {why}",
   "update.lost": "La actualización no ha funcionado. Tu aplicación sigue ahí con otro nombre: {file}. Vuelve a llamarla {name} para abrirla.",
   "update.not_told": "GitHub no ha respondido. Inténtalo más tarde.",

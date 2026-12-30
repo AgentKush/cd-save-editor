@@ -33,6 +33,7 @@
   "update.at_start": "Uygulama açılırken denetle",
   "update.at_start_desc": "GitHub'a yeni bir sürüm olup olmadığını sorar. Siz veya kayıtlarınız hakkında hiçbir şey gönderilmez.",
   "update.page": "İndirme sayfasını aç",
+  "update.nexus": "Nexus sayfasını aç",
   "update.failed": "Güncelleme olmadı ve uygulama eskisi gibi. {why}",
   "update.lost": "Güncelleme olmadı. Uygulamanız başka bir adla hâlâ orada: {file}. Açmak için adını yeniden {name} yapın.",
   "update.not_told": "GitHub yanıt vermedi. Daha sonra yeniden deneyin.",

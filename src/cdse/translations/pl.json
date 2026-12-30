@@ -33,6 +33,7 @@
   "update.at_start": "Sprawdzaj przy starcie aplikacji",
   "update.at_start_desc": "Pyta GitHub, czy jest nowa wersja. Nie wysyła niczego o Tobie ani o Twoich zapisach.",
   "update.page": "Otwórz stronę pobierania",
+  "update.nexus": "Otwórz stronę na Nexusie",
   "update.failed": "Aktualizacja się nie udała, a aplikacja jest taka jak przedtem. {why}",
   "update.lost": "Aktualizacja się nie udała. Twoja aplikacja nadal tam jest pod inną nazwą: {file}. Przywróć jej nazwę {name}, żeby ją uruchomić.",
   "update.not_told": "GitHub nie odpowiedział. Spróbuj później.",

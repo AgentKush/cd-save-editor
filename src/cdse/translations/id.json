@@ -33,6 +33,7 @@
   "update.at_start": "Periksa saat aplikasi dibuka",
   "update.at_start_desc": "Menanyakan ke GitHub apakah ada versi baru. Tidak ada data tentang Anda atau save Anda yang dikirim.",
   "update.page": "Buka halaman unduhan",
+  "update.nexus": "Buka halaman Nexus",
   "update.failed": "Pembaruan tidak berhasil dan aplikasi tetap seperti semula. {why}",
   "update.lost": "Pembaruan tidak berhasil. Aplikasi Anda masih ada dengan nama lain: {file}. Kembalikan namanya menjadi {name} untuk membukanya.",
   "update.not_told": "GitHub tidak menjawab. Coba lagi nanti.",

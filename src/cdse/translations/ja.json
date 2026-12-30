@@ -33,6 +33,7 @@
   "update.at_start": "アプリの起動時に確認",
   "update.at_start_desc": "新しいバージョンがあるか GitHub に問い合わせます。あなたやセーブに関する情報は送信しません。",
   "update.page": "ダウンロードページを開く",
+  "update.nexus": "Nexus のページを開く",
   "update.failed": "更新できませんでした。アプリは元のままです。{why}",
   "update.lost": "更新できませんでした。アプリは別の名前で残っています：{file}。起動するには名前を {name} に戻してください。",
   "update.not_told": "GitHub から応答がありません。後でもう一度お試しください。",

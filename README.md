@@ -44,6 +44,10 @@ When there is a new version, the app says so. **Update now** gets it from the
 releases here, puts it where the app is on your computer, and starts it again.
 Your settings and backups stay. *Settings > Updates* looks for one right away.
 
+The download on Nexus Mods doesn't update itself, because that is a rule there.
+It says when a new version is out and opens its page. It is built with that
+page's address in `CDSE_NEXUS_PAGE`.
+
 ### On Linux and SteamOS
 
 Unpack the archive and start `crimson-desert-save-editor`. On a Steam Deck,

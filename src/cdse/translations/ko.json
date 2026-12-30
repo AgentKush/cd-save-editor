@@ -33,6 +33,7 @@
   "update.at_start": "앱을 시작할 때 확인",
   "update.at_start_desc": "새 버전이 있는지 GitHub에 묻습니다. 사용자나 세이브에 관한 정보는 보내지 않습니다.",
   "update.page": "다운로드 페이지 열기",
+  "update.nexus": "Nexus 페이지 열기",
   "update.failed": "업데이트하지 못했으며 앱은 그대로입니다. {why}",
   "update.lost": "업데이트하지 못했습니다. 앱은 다른 이름으로 남아 있습니다: {file}. 시작하려면 이름을 다시 {name}(으)로 바꾸세요.",
   "update.not_told": "GitHub가 응답하지 않습니다. 나중에 다시 시도하세요.",

@@ -503,3 +503,67 @@ def test_it_can_be_turned_off():
     assert U.at_start()
     settings.put("updates", "off")
     assert not U.at_start()
+
+
+# ── the one for Nexus Mods ─────────────────────────────────────────────
+
+PAGE = "https://www.nexusmods.com/crimsondesert/mods/1"
+
+
+@pytest.fixture
+def for_nexus(monkeypatch, tmp_path):
+    parts = tmp_path / "parts"
+    parts.mkdir()
+    monkeypatch.setattr(sys, "_MEIPASS", str(parts), raising=False)
+    assert not update.nexus()                # the one from GitHub
+    (parts / "nexus.txt").write_text(PAGE + "\n", encoding="utf-8")
+    assert update.nexus() == PAGE
+
+
+@here
+def test_the_one_for_nexus_only_says_so(ui, for_nexus, built, monkeypatch):
+    of, window, done = ui
+    opened = []
+    monkeypatch.setattr(U.QDesktopServices, "openUrl",
+                        lambda url: opened.append(url.toString()))
+    of.look(asked=False)
+    until(lambda: of.state == U.OUT)
+    assert of.text() == "Version 9.1.10 is out."
+    assert list(buttons(of)) == ["Open the Nexus page"]
+    buttons(of)["Open the Nexus page"].click()
+    assert opened == [PAGE]
+    of.get()                                 # whoever asks for it
+    assert of.state == U.OUT and window.isVisible()
+    of.finish()
+    assert not done and built.read_bytes() == b"MZ the old one"
+
+
+def test_the_one_for_nexus_gets_no_file(github, for_nexus, built, started):
+    got = update.look()
+    assert (got.version, got.page, got.url) == ("9.1.10", PAGE, "")
+    assert update._allowed(update._API)
+    url = github["release"]["assets"][1]["browser_download_url"]
+    for there in (url, "https://github.com/a/b/releases/download/v1/x.exe"):
+        with pytest.raises(update.urllib.error.URLError):
+            update._open(there)
+    with pytest.raises(RuntimeError):
+        fetch(got)
+    with pytest.raises(RuntimeError):
+        update.put_in_place()
+    assert not started and built.read_bytes() == b"MZ the old one"
+
+
+@here
+def test_the_settings_open_the_nexus_page_too(ui, for_nexus, monkeypatch):
+    from cdse.gui.pages.settings_page import SettingsPage
+    of, window, _done = ui
+    opened = []
+    monkeypatch.setattr(U.QDesktopServices, "openUrl",
+                        lambda url: opened.append(url.toString()))
+    page = SettingsPage(None, window, of)
+    assert page.update_button.text() == "Check now"
+    page.update_button.click()
+    until(lambda: of.state == U.OUT)
+    assert page.update_button.text() == "Open the Nexus page"
+    page.update_button.click()
+    assert opened == [PAGE]

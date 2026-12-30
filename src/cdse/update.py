@@ -12,6 +12,11 @@ WHEN IT IS PUT IN PLACE: after the window is closed, as the last thing the app
 does. A built program reads its own parts from its file whenever it needs one,
 and from then on another file has that name. So everything that is needed for
 it is loaded here at the top.
+
+ON NEXUS MODS no program may update itself. The one made for it carries the
+address of its page there, see ``save-editor.spec``. It asks GitHub for the
+newest version too, but it only says so and opens that page: it can't get a
+file, and never puts anything in place.
 """
 from __future__ import annotations
 
@@ -91,7 +96,7 @@ class Update:
 
     @property
     def page(self) -> str:
-        return f"https://github.com/{REPO}/releases/tag/v{self.version}"
+        return nexus() or f"https://github.com/{REPO}/releases/tag/v{self.version}"
 
 
 # ── what there is ──────────────────────────────────────────────────────
@@ -104,7 +109,18 @@ def trial() -> str:
     return at if re.match(r"http://127\.0\.0\.1:\d+/", at) else ""
 
 
+def nexus() -> str:
+    """The page on Nexus Mods this program was made for, or ""."""
+    try:
+        return (Path(getattr(sys, "_MEIPASS", "")) / "nexus.txt").read_text(
+            encoding="utf-8").strip() if hasattr(sys, "_MEIPASS") else ""
+    except FileNotFoundError:
+        return ""
+
+
 def _allowed(url: str) -> bool:
+    if nexus() and url not in (_API, trial()):
+        return False                         # it asks, and gets nothing
     if (at := trial()) and urlsplit(url)[:2] == urlsplit(at)[:2]:
         return True
     parts = urlsplit(url)
@@ -160,6 +176,8 @@ def look(now: str = __version__) -> Update | None:
         logger.info("update: the newest is %s", version)
         if _number(version) <= _number(now):
             return None
+        if nexus():                          # which file there is, it says
+            return Update(version, "", 0, "")
         file = next((a for a in got["assets"] if a["name"].endswith(_ENDS)),
                     None)
         if file is None:
@@ -240,6 +258,8 @@ def get(update: Update, told: Callable[[int], None],
         stop: Callable[[], bool], game: Path | None = None) -> None:
     """Have the new program next to the one that runs, ready to take its
     place. ``told`` gets the percentage, and ``stop`` says whether to end."""
+    if nexus():
+        raise RuntimeError("the one for Nexus Mods gets no updates")
     at = program()
     if at is None:
         raise UpdateError("update.why_source")
@@ -443,6 +463,8 @@ def put_in_place(*words: str) -> None:
     """Have the new program where the old one is, start it, and wait until it
     is there. After an :class:`UpdateError` the old one is in its place
     again, or the error says where it is."""
+    if nexus():
+        raise RuntimeError("the one for Nexus Mods gets no updates")
     at, new, old = program(), _beside(_NEW), _beside(_OLD)
     following, moved = _beside(_NEXT), False
     try:

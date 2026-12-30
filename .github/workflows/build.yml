@@ -2,7 +2,14 @@
 # (Actions > Build > Run workflow). It publishes nothing: the programs are
 # kept with the run for two weeks.
 name: Build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      nexus:
+        description: >-
+          The app's page on Nexus Mods. Then it is also built for that page: it
+          says when there is a new version, and never updates itself.
+        required: false
 permissions:
   contents: read
 
@@ -78,6 +85,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: save-editor-${{ matrix.name }}
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: The same for Nexus Mods
+        if: inputs.nexus != ''
+        env:
+          CDSE_NEXUS_PAGE: ${{ inputs.nexus }}
+        run: |
+          mv dist github
+          case "$RUNNER_OS" in
+            Windows)
+              python -m PyInstaller save-editor.spec --clean --noconfirm
+              python scripts/try-nexus.py "dist/Crimson Desert Save Editor.exe" ;;
+            Linux)
+              python -m PyInstaller save-editor.spec --clean --noconfirm
+              xvfb-run -a python scripts/try-nexus.py dist/crimson-desert-save-editor
+              cp README.md LICENSE THIRD-PARTY.md dist/
+              tar -czf nexus.tar.gz -C dist .
+              rm -r dist/* && mv nexus.tar.gz dist/crimson-desert-save-editor-linux.tar.gz ;;
+            macOS)
+              bash scripts/build-macos.sh
+              python scripts/try-nexus.py "dist/Crimson Desert Save Editor.app/Contents/MacOS/Crimson Desert Save Editor"
+              rm -rf dist/*.app "dist/Crimson Desert Save Editor" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: inputs.nexus != ''
+        with:
+          name: save-editor-nexus-${{ matrix.name }}
           path: dist/*
           retention-days: 14
           if-no-files-found: error

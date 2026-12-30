@@ -33,6 +33,7 @@
   "update.at_start": "Vérifier au démarrage de l'application",
   "update.at_start_desc": "Demande à GitHub s'il y a une nouvelle version. Rien n'est envoyé sur vous ou vos sauvegardes.",
   "update.page": "Ouvrir la page de téléchargement",
+  "update.nexus": "Ouvrir la page Nexus",
   "update.failed": "La mise à jour n'a pas marché, et l'application est restée comme avant. {why}",
   "update.lost": "La mise à jour n'a pas marché. Votre application est toujours là sous un autre nom : {file}. Redonnez-lui le nom {name} pour la lancer.",
   "update.not_told": "GitHub n'a pas répondu. Réessayez plus tard.",

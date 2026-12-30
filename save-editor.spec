@@ -2,6 +2,7 @@
 #   python -m PyInstaller save-editor.spec --noconfirm
 # On a Mac run scripts/build-macos.sh instead, which also signs the app.
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -35,6 +36,18 @@ if game := os.environ.get("CDSE_GAME_DIR"):
         icon.write_bytes(
             exe_icon.read(Path(game) / "bin64" / "CrimsonDesert.exe"))
         datas.append((str(icon), "assets/icon"))
+
+# Nexus Mods allows no program that updates itself. With the address of the
+# app's page there in CDSE_NEXUS_PAGE, it is made to only say that a new version
+# is out and to open that page, see src/cdse/update.py.
+if page := os.environ.get("CDSE_NEXUS_PAGE"):
+    if not re.fullmatch(
+            r"https://www\.nexusmods\.com/crimsondesert/mods/\d+", page):
+        raise SystemExit(f"Not a page on Nexus Mods: {page}")
+    mark = Path(workpath) / "nexus.txt"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(page + "\n", encoding="utf-8")
+    datas.append((str(mark), "."))
 
 binaries = list(frame_binaries)
 if sys.platform == "win32":

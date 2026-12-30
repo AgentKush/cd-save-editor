@@ -78,6 +78,17 @@ class Updates(QObject):
         return self.state in (NONE, OUT)
 
     @property
+    def by_hand(self) -> bool:
+        """Whether the player gets a new version from its page: the app is
+        the one for Nexus Mods, or runs from its source."""
+        return self.state in (OUT, FAILED) and (
+            bool(update.nexus()) or update.program() is None)
+
+    @property
+    def page_key(self) -> str:
+        return "update.nexus" if update.nexus() else "update.page"
+
+    @property
     def busy(self) -> bool:
         return self.state in (LOOKS, GETS)
 
@@ -145,14 +156,14 @@ class Updates(QObject):
             self._bar = None
 
     def _ways(self) -> list[tuple[bool, str, Callable]]:
+        if self.by_hand:
+            return [(True, self.page_key, self.open_page)]
         page = (False, "update.page", self.open_page)
         if self.state == GETS:
             return [(False, "main.cancel", self.cancel)]
         if self.state == READY:
             return [(True, "update.install", self.install)]
         if self.state == FAILED:
-            return [page]
-        if update.program() is None:         # run from its source
             return [page]
         return [(True, "update.now", self.get),
                 (False, "update.news", self.open_page)]
@@ -188,7 +199,7 @@ class Updates(QObject):
             self.get()                       # a build tries itself with this
 
     def get(self) -> None:
-        if self.busy or self._update is None:
+        if self.busy or self._update is None or update.nexus():
             return
         self._percent = 0
         self._stop = threading.Event()       # one for each time
@@ -274,7 +285,8 @@ class Updates(QObject):
 
     def open_page(self) -> None:
         QDesktopServices.openUrl(QUrl(
-            self._update.page if self._update else update.PAGE))
+            self._update.page if self._update
+            else update.nexus() or update.PAGE))
 
     @staticmethod
     def _run(work: Callable, *args) -> threading.Thread:

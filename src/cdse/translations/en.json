@@ -33,6 +33,7 @@
   "update.at_start": "Check when the app starts",
   "update.at_start_desc": "Asks GitHub whether there is a new version. It sends nothing about you or your saves.",
   "update.page": "Open the download page",
+  "update.nexus": "Open the Nexus page",
   "update.failed": "The update didn't work, and the app is as it was. {why}",
   "update.lost": "The update didn't work. Your app is still there under another name: {file}. Give it its name {name} back to start it.",
   "update.not_told": "GitHub didn't answer. Try again later.",

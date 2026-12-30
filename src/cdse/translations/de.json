@@ -33,6 +33,7 @@
   "update.at_start": "Beim Start der App suchen",
   "update.at_start_desc": "Fragt GitHub, ob es eine neue Version gibt. Über dich oder deine Spielstände wird nichts gesendet.",
   "update.page": "Download-Seite öffnen",
+  "update.nexus": "Nexus-Seite öffnen",
   "update.failed": "Das Update hat nicht geklappt, und die App ist wie vorher. {why}",
   "update.lost": "Das Update hat nicht geklappt. Deine App ist noch da, aber unter einem anderen Namen: {file}. Gib ihr wieder den Namen {name}, um sie zu starten.",
   "update.not_told": "GitHub hat nicht geantwortet. Versuche es später noch einmal.",

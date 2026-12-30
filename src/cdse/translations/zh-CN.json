@@ -33,6 +33,7 @@
   "update.at_start": "应用启动时检查",
   "update.at_start_desc": "向 GitHub 询问是否有新版本。不会发送任何关于您或存档的信息。",
   "update.page": "打开下载页面",
+  "update.nexus": "打开 Nexus 页面",
   "update.failed": "更新未成功，应用保持原样。{why}",
   "update.lost": "更新未成功。您的应用仍在原处，但换了名称：{file}。请将其改回 {name} 后再启动。",
   "update.not_told": "GitHub 没有响应。请稍后再试。",

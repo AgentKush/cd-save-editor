@@ -27,7 +27,7 @@ from qfluentwidgets import (
     setThemeColor,
 )
 
-from cdse import i18n, settings, update
+from cdse import i18n, settings
 from cdse.gui import accent, look, setting_rows, theme
 from cdse.gui.file_dialogs import pick_directory
 from cdse.gui.page_texts import PageTexts
@@ -147,6 +147,7 @@ class SettingsPage(SmoothScrollArea):
         of = self._updates
         self.update_card.setContent(of.text())
         self.update_button.setText(tr(
+            of.page_key if of.state == OUT and of.by_hand else
             "update.now" if of.state == OUT else
             "update.install" if of.state == READY else "update.look"))
         self.update_button.setEnabled(not of.busy)
@@ -154,7 +155,7 @@ class SettingsPage(SmoothScrollArea):
     def _update(self) -> None:
         of = self._updates
         (of.install if of.state == READY else of.get
-         if of.state == OUT and update.program() is not None
+         if of.state == OUT and not of.by_hand
          else of.open_page if of.state == OUT else of.look)()
 
     # ── the rows ───────────────────────────────────────────────────────
