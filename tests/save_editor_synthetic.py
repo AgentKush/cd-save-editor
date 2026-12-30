@@ -320,6 +320,9 @@ FLY, SPOON, GIFT, RIDDLE, STRANGE, NAMELESS, HONOR, POUCH, LURE, POTION = \
 #: one that wears out, one that things can be put in, one with something in
 #: it, one that is odd, and a live fish
 HELM, SHIELD, DAGGER, CHEST, FULL, ODD, FISH = range(701, 708)
+#: abyss gear: two for a blade, one of them only once in the game, and one
+#: for a hat; and a sword with three sockets
+FANG, CLAW, FEATHER, SPIKED = range(951, 955)
 
 
 def _levels(n: int) -> dict:
@@ -332,7 +335,8 @@ def _record(name: str, internal: str = "", *, stack: int = 100, cap: int = 0,
             cooldown: int = 1000, new: tuple | None = None, group: int = 1,
             shared: int = 1, charge: int = 2, uses: tuple = (1, 1, 1),
             wear: int = 65535, holds: tuple = (), inside: int = 18,
-            gear: int = 0, tribes: tuple = (), too: tuple = ()
+            gear: int = 0, tribes: tuple = (), too: tuple = (),
+            sockets: int = 0, fits: int = 0
             ) -> tuple[str, str, dict]:
     return name, internal or name.replace(" ", "_"), {
         "_maxStackCount": stack, "_applyMaxStackCap": cap,
@@ -352,8 +356,10 @@ def _record(name: str, internal: str = "", *, stack: int = 100, cap: int = 0,
         "_maxEndurance": wear, "_isHousingOnly": 0, "_useImmediately": 0,
         "_cooltime": {"flag": 1, "value": struct.pack("<3Q", *[cooldown] * 3)}
         if timed else {"flag": 0},
-        "_dropDefaultData": {"flag": 0} if new is None else {
-            "flag": 1, "value": {"m0": new[0], "m1": list(new[1]),
+        "_equipAbleHash": fits,
+        "_dropDefaultData": {"flag": 0} if new is None and not sockets else {
+            "flag": 1, "value": {"m0": (new := new or (0, (), 0))[0],
+                                 "m1": list(new[1]), "m2": [b""] * sockets,
                                  "m3": {"tag": inside}, "m4": new[2],
                                  "m5": 0}},
         "_itemGroupInfoList": [group],
@@ -430,6 +436,15 @@ class FakeCatalog:
         FULL: _record("Full Chest", stack=1, new=(0, (), 0), inside=0),
         ODD: _record("Odd Hourglass", stack=1, uses=(1, 2, 3)),
         FISH: _record("Red Bream", stack=1, kind=16),
+        FANG: _record("Fang I", "Item_AbyssGear_Fang", stack=50, kind=74,
+                      fits=71),
+        CLAW: _record("Claw I", "Item_AbyssGear_Claw", stack=50, kind=74,
+                      fits=71, wear=100, group=2),
+        FEATHER: _record("Feather I", "Item_AbyssGear_Feather", stack=50,
+                         kind=74, fits=72),
+        SPIKED: _record("Spiked Sword", stack=1, levels=11, kind=56,
+                        gear=BLADE, tribes=(HIS,), new=(0, (FANG,), 1),
+                        sockets=3),
     }
     #: what only the DLC's table has
     more: ClassVar[dict] = {
@@ -492,6 +507,9 @@ class FakeCatalog:
             assert (key, list(names)) == (1, ["_list"])
             return {"_list": [{"m0": {"m0": list(kinds), "m2": slot}}
                               for slot, kinds in GEAR_SLOTS.items()]}
+        if stem == "equiptypeinfo":
+            return {"_equipAbleHashList": {BLADE: [71, 73], HAT: [72]}.get(
+                key, [])}
         assert stem == "inventory"
         room = {2: (self.slots, 240), 8: (self.chest_slots, 1000),
                 4: (100, 100), 5: (300, 300)}[key]

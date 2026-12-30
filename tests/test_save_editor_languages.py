@@ -75,7 +75,8 @@ PAGES = ("alert_view", "bag_dialog", "bulk_dialogs", "everything_view",
          "item_grid", "item_panel",
          "journal_board", "journal_view", "people_canvas", "people_view",
          "quest_dialogs", "quest_line_key", "quest_tree_view", "quest_view",
-         "save_editor_page", "skill_tree_view", "slot_art", "world_map_canvas", "world_map_view",
+         "save_editor_page", "skill_tree_view", "slot_art",
+         "socket_dialog", "world_map_canvas", "world_map_view",
          "worn_view")
 FILES = (*(f"engine/{n}.py" for n in ENGINE),
          *(f"gui/pages/{n}.py" for n in PAGES))

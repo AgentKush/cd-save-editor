@@ -82,6 +82,7 @@ from cdse.gui.pages.journal_view import JournalView
 from cdse.gui.pages.people_view import PeopleView
 from cdse.gui.pages.skill_tree_view import SkillTreeView
 from cdse.gui.pages.slot_art import SlotArt
+from cdse.gui.pages.socket_dialog import SocketDialog
 from cdse.gui.pages.widgets import (
     CardGrid,
     ItemPicker,
@@ -496,6 +497,8 @@ class SaveEditorPage(QWidget):
         col.addWidget(ed, 1)
         self._move = button(tr("save.page.move_to_storage"), "plain", 34)
         self._move.clicked.connect(self.move_item)
+        self._sockets = button(tr("save.page.sockets"), "plain", 34)
+        self._sockets.clicked.connect(self.change_sockets)
         self._wear = button(tr("save.page.put_on"), "plain", 34)
         self._wear.clicked.connect(self.wear_item)
         self._remove = button(tr("save.page.remove"), "plain", 34)
@@ -504,13 +507,15 @@ class SaveEditorPage(QWidget):
         rows.setContentsMargins(22, 4, 22, 8)
         rows.setSpacing(6)
         rows.addWidget(self._move)
+        rows.addWidget(self._sockets)
         both = QHBoxLayout()
         both.setSpacing(8)
         both.addWidget(self._wear)
         both.addWidget(self._remove)
         rows.addLayout(both)
         col.addLayout(rows)
-        for w, then in ((self._move, self._wear), (self._wear, self._remove)):
+        for w, then in ((self._move, self._sockets),
+                        (self._sockets, self._wear), (self._wear, self._remove)):
             QWidget.setTabOrder(w, then)
         return details
 
@@ -1132,7 +1137,8 @@ class SaveEditorPage(QWidget):
             return set()
         rows = {_row(it.id) for it in (
             doc.bag if self._kind == BAG else doc.storage)
-            if it.changed or it.moved or it.id.startswith("worn/")}
+            if it.changed or it.moved or it.id.startswith("worn/")
+            or it.id in doc.new_sockets}
         if self._kind == BAG and doc.money is not None and doc.money.changed:
             rows.add(MONEY_ROW)
         return rows
@@ -1180,6 +1186,9 @@ class SaveEditorPage(QWidget):
         and take it out of the save."""
         card = self._card()
         it = self._doc.item(card) if card and card != S.MONEY else None
+        self._sockets.setVisible(
+            it is not None and not self._no_items
+            and self._doc.most_sockets(card) > 0)
         # what can't be put on because of how it is now says why when asked
         self._wear.setText(tr("save.page.take_off" if it is not None
                               and it.worn else "save.page.put_on"))
@@ -1351,7 +1360,7 @@ class SaveEditorPage(QWidget):
             if it.added:
                 about = tr("save.page.new_in_storage" if it.stored else
                            "save.page.new_in_bag")
-                note = "" if it.settings else \
+                note = "" if it.settings or doc.most_sockets(card) else \
                     tr("save.page.nothing_to_choose")
                 notes = (it.about,) if it.about else ()
             shown = doc.shown(it)
@@ -1555,7 +1564,7 @@ class SaveEditorPage(QWidget):
 
     def add_item(self) -> None:
         """Ask which one, after reading what can be added if need be."""
-        doc, cat = self._doc, self._catalog
+        doc = self._doc
         if self._tasks or doc is None:
             return
         self._editor.settle()
@@ -1566,15 +1575,21 @@ class SaveEditorPage(QWidget):
             return
         self._say("")
         self._adding = _PLACES.get(self._kind, I.BAG)
-        if I.known_offers(cat) is not None:
-            self._pick_item()
+        self._with_offers(self._pick_item)
+
+    def _with_offers(self, then: Callable[[], None]) -> None:
+        """Do this once it is known what can be added."""
+        doc = self._doc
+        if I.known_offers(self._catalog) is not None:
+            then()
             return
         self._say(tr("save.page.reading_offers"), "label")
         self._working.show()
         self._working.start()
-        self._run(lambda _t: doc.read_offers(), self._offers_read)
+        self._run(lambda _t: doc.read_offers(),
+                  lambda task: self._offers_read(task, then))
 
-    def _offers_read(self, task: Task) -> None:
+    def _offers_read(self, task: Task, then: Callable[[], None]) -> None:
         self._after_edit()                  # Save is off without changes
         if task.error is not None:
             if isinstance(task.error, D.MakerError):
@@ -1583,7 +1598,7 @@ class SaveEditorPage(QWidget):
                 self._failed(task.error, tr("save.page.offers_not_read"))
             return
         self._say("")
-        QTimer.singleShot(0, self, self._pick_item)
+        QTimer.singleShot(0, self, then)
 
     def _pick_item(self) -> None:
         if self._doc is None or self._tasks or self._closed:
@@ -1603,6 +1618,35 @@ class SaveEditorPage(QWidget):
             it = self._doc.item(card)
             self._say(tr("save.page.added_to_storage" if it.stored else
                          "save.page.added_to_bag", item=it.title))
+
+    def change_sockets(self) -> None:
+        """Ask what is to be in the sockets of what is chosen."""
+        card = self._card()
+        if self._tasks or self._doc is None or not card:
+            return
+        self._editor.settle()
+        if why := self._doc.why_not_sockets(card):
+            self._say(why, "bad")
+            return
+        self._say("")
+        self._with_offers(lambda: self._ask_sockets(card))
+
+    def _ask_sockets(self, card: str) -> None:
+        if self._doc is None or self._tasks or self._closed \
+                or self._doc.item(card) is None:
+            return
+        box = SocketDialog(self._doc, self._catalog, self._pictures, card,
+                           self.window())
+        try:
+            done = box.exec()
+        finally:
+            box.deleteLater()               # the window would keep it
+        self._sockets.setFocus()
+        if done:
+            self._after_edit()
+            self._show_item()
+            self._say(tr("save.page.sockets_changed",
+                         item=self._doc.item(card).title))
 
     def mark_seen(self) -> None:
         """Take the "!" from everything in the bag and the storage."""

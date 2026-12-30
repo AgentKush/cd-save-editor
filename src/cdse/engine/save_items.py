@@ -217,7 +217,8 @@ class Offer:
     #: the highest refine level, and the one a new one has
     refine: int
     level: int
-    #: how many sockets are open, and the abyss gear already in them
+    #: how many sockets are open, and the abyss gear already in them, 0 for
+    #: nothing
     opened: int
     held: tuple[int, ...]
     #: it counts down together with all of its kind, as food does
@@ -720,7 +721,7 @@ def new_item(types: Iterable[F.TypeDef], offer: Offer, *, number: int,
                 else x.bytes_for(f, v)
         return x
     sockets = [make("ItemSocketSaveData",
-                    {"_itemKey": k, "_currentEndurance": w})
+                    {"_itemKey": k, "_currentEndurance": w} if k else {})
                for k, w in zip(offer.held, offer.held_wear or
                                (_NO_WEAR,) * len(offer.held), strict=True)]
     sockets += [make("ItemSocketSaveData", {})

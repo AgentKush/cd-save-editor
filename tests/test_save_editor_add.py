@@ -90,7 +90,8 @@ def test_what_can_be_added():
     known = I.offers(Catalog())
     assert set(known.items) == {
         Y.OATS, Y.SWORD, Y.HIDE, Y.TWIN, Y.RING, Y.BREAD, Y.AXE, Y.BRICK, 11,
-        Y.GEM, Y.FEAST, Y.LURE, Y.POTION, Y.HELM, Y.SHIELD, Y.DAGGER, Y.DLC}
+        Y.GEM, Y.FEAST, Y.LURE, Y.POTION, Y.HELM, Y.SHIELD, Y.DAGGER, Y.DLC,
+        Y.FANG, Y.FEATHER, Y.SPIKED}
     assert known.items[Y.BREAD] == I.Offer(
         Y.BREAD, I.MOST_ON_A_STACK, 0, 0, 0, (), True)
     assert known.items[Y.AXE] == I.Offer(

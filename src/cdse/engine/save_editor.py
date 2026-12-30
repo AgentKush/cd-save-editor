@@ -48,6 +48,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,7 @@ from cdse.engine import save_look as K
 from cdse.engine import save_map as M
 from cdse.engine import save_people as P
 from cdse.engine import save_place as L
+from cdse.engine import save_sockets as X
 from cdse.engine import save_storage as R
 from cdse.engine import save_supplies as U
 from cdse.engine import skill_tree as T
@@ -109,6 +111,9 @@ COPPER = 1
 MOST_COPPER = 10_000_000
 
 MONEY, COUNT, REFINE = "money", "count", "refine"
+#: the change of what is in the sockets of something: its value is what each
+#: open one has, 0 for nothing
+SOCKETS = "sockets"
 #: the changes that an item is new, and that it moves to the storage
 ADDED, MOVED = "added", "moved"
 REMOVED, PUT_ON, TAKEN_OFF = "removed", "put on", "taken off"
@@ -541,10 +546,8 @@ def _one_reader(cancelled: Callable[[], bool]) -> Iterator[None]:
 def _extras(x: F.Obj) -> dict[str, Any]:
     """What is drawn of an item besides its picture and numbers."""
     opened = x.int("_validSocketCount", 0)
-    return {"new": bool(x.int("_isNewMark", 0)), "sockets": tuple(
-        s.int("_itemKey", 0)
-        for s in x.list("_socketSaveDataList")[:opened])
-        if opened and x.has("_socketSaveDataList") else ()}
+    return {"new": bool(x.int("_isNewMark", 0)), "sockets": X.opened(x)
+            if opened and x.has("_socketSaveDataList") else ()}
 
 
 def _own(block: F.Obj) -> Iterator[F.Obj]:
@@ -579,6 +582,10 @@ class OpenSave:
         self._at: dict[str, tuple] = {}
         #: (card id, setting) -> the new stored value
         self._edits: dict[tuple[str, str], int] = {}
+        #: (what it was in, the abyss gear, the stack it went to) -> how many
+        #: of that stack came out of its sockets: 0 when the player took them
+        #: off the stack since
+        self._came_out: dict[tuple[str, int, str], int] = {}
         #: card id -> an item to add
         self._added: dict[str, _Added] = {}
         self._made = 0                          # cards of added items so far
@@ -804,7 +811,8 @@ class OpenSave:
         """The changes there are, for :meth:`bring_back` and
         :meth:`twin`."""
         return (dict(self._edits), dict(self._added), dict(self._stored),
-                dict(self._gone), dict(self._on), dict(self._off))
+                dict(self._gone), dict(self._on), dict(self._off),
+                dict(self._came_out))
 
     def take_over(self, changes: tuple) -> None:
         """Have the changes that a :meth:`twin` came to, in place of those
@@ -1420,12 +1428,15 @@ class OpenSave:
             if card in self._added:
                 self.undo(f"{card}|{ADDED}")
                 return
+            self._back_in_sockets(card)
             if card in self._on:
                 self._unwear(card)
             self._stored.pop(card, None)
             self._off.pop(card, None)
             for mine in [k for k in self._edits if k[0] == card]:
-                del self._edits[mine]
+                # what came out of its sockets stays in the bag
+                if mine[1] != SOCKETS:
+                    del self._edits[mine]
             self._gone[card] = None
 
     @property
@@ -1459,7 +1470,7 @@ class OpenSave:
     @property
     def worn(self) -> tuple[SavedItem, ...]:
         """What the character wears with the changes."""
-        return (*(it for it in self._worn
+        return (*(self._edited(it) for it in self._worn
                   if it.id not in self._gone and it.id not in self._off),
                 *(self._edited(it) for it in (
                     *self._bag, *self.special_was, *self.key_items_was)
@@ -1988,7 +1999,7 @@ class OpenSave:
         return self._shown_now(K.SPECIAL_GOODS)
 
     def _shown_now(self, kind: int) -> tuple[SavedItem, ...]:
-        got = [it for it in self._shown_only[kind]
+        got = [self._edited(it) for it in self._shown_only[kind]
                if it.id not in self._gone and it.id not in self._on]
         return tuple(sorted((*got, *self._off_in(kind)),
                             key=lambda it: self.slot_of(it.id)))
@@ -2113,13 +2124,14 @@ class OpenSave:
                          self._catalog.item_title(a.offer.key), a.count,
                          a.level, settings=(self._hinted(a.offer.key, s),)
                          if s else (), added=True,
-                         about=self._held(a.offer), stored=a.place == STORAGE,
-                         new=True, sockets=(
-                             *a.offer.held, *(0,) * I.SOCKETS)[:a.offer.opened])
+                         about="" if a.offer != I.offers(self._catalog).items[
+                             a.offer.key] else self._held(a.offer),
+                         stored=a.place == STORAGE,
+                         new=True, sockets=X.of_offer(a.offer))
 
     def _held(self, offer: I.Offer) -> str:
         """The abyss gear a new one has, which the game puts in it."""
-        held = [self._catalog.item_title(k) for k in offer.held]
+        held = [self._catalog.item_title(k) for k in offer.held if k]
         if not held:
             return ""
         return tr("save.save.new_has_gear", items=in_a_row(held)) \
@@ -2138,6 +2150,8 @@ class OpenSave:
         return None
 
     def _edited(self, it: SavedItem) -> SavedItem:
+        if (held := self._edits.get((it.id, SOCKETS))) is not None:
+            it = replace(it, sockets=held)
         mine = {s.name: v for s in it.settings
                 if (v := self._edits.get((it.id, s.name))) is not None}
         if it.id in self._stored:
@@ -2275,6 +2289,11 @@ class OpenSave:
                 out.append(Change(f"{card}|{name}", tr(
                     "save.save.change_seen"), card))
                 continue
+            if name == SOCKETS:
+                if card not in self._gone:
+                    out.append(self._sockets_change(
+                        card, self._in_save(card).sockets, value))
+                continue
             s = self._setting(card, name)
             if card == MONEY:
                 text = tr("save.save.change_money",
@@ -2311,6 +2330,10 @@ class OpenSave:
                 text = tr("save.save.change_added_stored" if stored
                           else "save.save.change_added", item=title)
             out.append(Change(f"{card}|{ADDED}", text, card))
+            if a.offer != (
+                    new := I.offers(self._catalog).items[a.offer.key]):
+                out.append(self._sockets_change(
+                    card, X.of_offer(new), X.of_offer(a.offer)))
         out += [Change(f"{card}|{MOVED}", tr(
             "save.save.change_moved", item=self.item(card).title), card)
             for card in self._stored]
@@ -2424,7 +2447,10 @@ class OpenSave:
         cards = {card for card, _name in self._edits}
         return any(a.offer.dlc for a in self._added.values()) or any(
             it.id in cards and I.needs_dlc(self._catalog, it.key)
-            for it in (*self._bag, *self._chest))
+            for it in (*self._bag, *self._chest, *self._worn)) or any(
+            I.needs_dlc(self._catalog, key)
+            for (card, name), held in self._edits.items() if name == SOCKETS
+            for key in X.comes_out(held, self._in_save(card).sockets))
 
     def plan(self, key: int, place: int = BAG) -> AddPlan:
         """What adding the item ``key`` to the bag or the storage means.
@@ -2575,6 +2601,179 @@ class OpenSave:
         self._slots[card] = self._added[card].slot
         return card
 
+    # -- sockets --------------------------------------------------------
+
+    def _sockets_change(self, card: str, was: tuple[int, ...],
+                        now: tuple[int, ...]) -> Change:
+        return Change(f"{card}|{SOCKETS}", tr(
+            "save.save.change_sockets", item=self.item(card).title,
+            before=self._sockets_text(was), after=self._sockets_text(now)),
+            card)
+
+    def _sockets_text(self, held: tuple[int, ...]) -> str:
+        return I.in_a_row(
+            self._catalog.item_title(k) if k else tr("save.save.socket_empty")
+            for k in held) or tr("save.save.sockets_closed")
+
+    def most_sockets(self, card: str) -> int:
+        """How many sockets something can have, 0 when it has none that can
+        be changed."""
+        it = self.item(card)
+        return 0 if it is None or it.only_shown else X.most(
+            self._catalog, it.key)
+
+    def why_not_sockets(self, card: str) -> str:
+        """Why the sockets of something can't be changed, or ""."""
+        it = self.item(card)
+        if it is None:
+            return tr("save.save.not_there_now")
+        if not self.most_sockets(card):
+            return tr("save.save.sockets_none", item=it.title)
+        if I.needs_dlc(self._catalog, it.key) and not (
+                dlc := self.dlc_access(*I.DLC_TABLES)).open:
+            return dlc.why
+        if card in self._added:
+            return ""
+        if self._one_of_two(card):
+            return tr("save.save.item_twin")
+        if self._no_of(card) in self._numbers_in_quick:
+            return tr("save.save.item_in_quick_slot")
+        x = _thing(self._body, self._at.get(card) or self._held_at[card])
+        # without the types nobody knows how the game writes one
+        return "" if I.knows(self._body.types) and X.stored(x) \
+            else tr("save.save.sockets_none", item=it.title)
+
+    @cached_property
+    def _numbers_in_quick(self) -> set[int | None]:
+        """The numbers of what anybody's quick slots have a copy of."""
+        return {x.int("_itemNo") for name in (
+            "EquipmentSaveData", "MercenaryClanSaveData")
+            for b in self._body.blocks if b.type.name == name
+            for q in b.walk() if q.type.name == G.QUICK
+            for x in _items(q.values)}
+
+    @property
+    def new_sockets(self) -> set[str]:
+        """The cards of what the save has with something else in its
+        sockets."""
+        return {card for card, name in self._edits
+                if name == SOCKETS and card not in self._gone}
+
+    def leaves_sockets(self, card: str, held: tuple[int, ...]) -> list[int]:
+        """What goes to the bag when these are in the open sockets."""
+        return [] if card in self._added \
+            else X.comes_out(self._in_save(card).sockets, held)
+
+    def for_sockets(self, card: str) -> dict[int, str]:
+        """The abyss gear that fits in something: "" when it can be put in,
+        else why not. Needs what :meth:`read_offers` reads."""
+        known = I.offers(self._catalog).items
+        got = {k: known[k] for k in X.fits(
+            self._catalog, self.item(card).key) if k in known}
+        lock = self.dlc_access(*I.DLC_TABLES).why if any(
+            o.dlc for o in got.values()) else ""
+        return {k: (o.dlc and lock) or "" for k, o in got.items()}
+
+    def set_sockets(self, card: str, held: tuple[int, ...]) -> None:
+        """Have these in the open sockets of something, 0 for an empty one.
+        No socket closes again. What the save has in one and that isn't among
+        them goes to the bag, as a change of its own. Raises
+        :class:`SaveProblem`."""
+        if why := self.why_not_sockets(card):
+            raise SaveProblem(why)
+        it, held = self.item(card), tuple(held)
+        was = it.sockets if card in self._added \
+            else self._in_save(card).sockets
+        first = I.offers(self._catalog).items[it.key].opened \
+            if card in self._added else len(was)
+        if not first <= len(held) <= max(first, self.most_sockets(card)):
+            raise SaveProblem(tr("save.save.sockets_none", item=it.title))
+        if new := X.comes_out(held, was):
+            can = self.for_sockets(card)
+            for key in new:
+                if why := can.get(key, tr(
+                        "save.save.socket_unfit", item=it.title,
+                        gear=self._catalog.item_title(key))):
+                    raise SaveProblem(why)
+        if card in self._added:
+            self._added[card] = replace(
+                a := self._added[card], offer=self._with_gear(a.offer, held))
+            return
+        self._have_in_sockets(card, held)
+
+    def _have_in_sockets(self, card: str, held: tuple[int, ...]) -> None:
+        """:meth:`set_sockets` for something of the save, unchecked: what it
+        had can always go back."""
+        was = self._in_save(card).sockets
+        with self._all_or_nothing():
+            before = Counter(self.leaves_sockets(
+                card, self._edits.get((card, SOCKETS), was)))
+            if held == was:
+                self._edits.pop((card, SOCKETS), None)
+            else:
+                self._edits[card, SOCKETS] = held
+            after = Counter(self.leaves_sockets(card, held))
+            for key, n in (before - after).items():
+                self._out_of_bag(card, key, n)
+                if not after[key]:
+                    self._came_out = {k: v for k, v in self._came_out.items()
+                                      if k[:2] != (card, key)}
+            for key, n in (after - before).items():
+                self._into_bag(card, key, n)
+
+    def _back_in_sockets(self, stack: str) -> None:
+        """Put back what came out of sockets and is on this stack, before the
+        stack goes back to what it was: nobody would have it then."""
+        for card in {k[0] for k in self._came_out if k[2] == stack}:
+            self._have_in_sockets(card, self._in_save(card).sockets)
+
+    def _with_gear(self, offer: I.Offer, held: tuple[int, ...]) -> I.Offer:
+        """How a new item is stored with these in its open sockets."""
+        known = I.offers(self._catalog).items
+        wear = dict(zip(offer.held, offer.held_wear)) | {
+            k: known[k].wear for k in held if k in known}
+        return replace(
+            offer, opened=len(held), held=held,
+            held_wear=tuple(wear.get(k, 0) for k in held),
+            dlc=known[offer.key].dlc or any(
+                k in known and known[k].dlc for k in held))
+
+    def _into_bag(self, card: str, key: int, n: int) -> None:
+        """Put abyss gear that comes out of a socket of ``card`` in the bag.
+        Raises :class:`SaveProblem` when it can't be, so that nothing gets
+        lost."""
+        try:
+            while n > 0:
+                setting = self.plan(key).setting
+                some = min(n, setting.hi) if setting is not None else 1
+                stack = self.add(key, some if setting is not None else None)
+                at = card, key, stack
+                self._came_out[at] = self._came_out.get(at, 0) + some
+                n -= some
+        except (SaveProblem, BadValue) as e:
+            raise SaveProblem(tr(
+                "save.save.socket_stays",
+                gear=self._catalog.item_title(key), why=e)) from None
+
+    def _out_of_bag(self, card: str, key: int, n: int) -> None:
+        """Take back what :meth:`_into_bag` did, wherever the stack is now,
+        but not what the player took off it since."""
+        for at in reversed([k for k in self._came_out if k[:2] == (card, key)]):
+            less = min(n, self._came_out[at])
+            self._came_out[at] -= less
+            n -= less
+            stack = at[2]
+            if a := self._added.get(stack):
+                if a.count > less:
+                    self._added[stack] = replace(a, count=a.count - less)
+                else:
+                    del self._added[stack], self._slots[stack]
+            elif less:
+                was = self._in_save(stack).count
+                now = self._edits.pop((stack, COUNT), was) - less
+                if now != was:
+                    self._edits[stack, COUNT] = now
+
     # -- changing -------------------------------------------------------
 
     def set(self, card: str, name: str, stored: int) -> None:
@@ -2582,6 +2781,9 @@ class OpenSave:
         REFINE, or the COUNT of one of the camp's resources. Raises :class:`BadValue` when the value isn't taken."""
         s = self._setting(card, name)
         stored = check_value(s, stored)
+        if name == COUNT and stored < s.value:
+            self._came_out.update({
+                k: 0 for k in self._came_out if k[2] == card})
         if card in self._added:
             self._added[card] = replace(
                 self._added[card],
@@ -2632,8 +2834,16 @@ class OpenSave:
                 with self._all_or_nothing():
                     self._put_back_on(card)
         elif name == ADDED:
-            self._added.pop(card, None)
-            self._slots.pop(card, None)
+            with self._all_or_nothing():
+                self._back_in_sockets(card)
+                self._added.pop(card, None)
+                self._slots.pop(card, None)
+        elif name == SOCKETS:
+            if a := self._added.get(card):
+                self._added[card] = replace(
+                    a, offer=I.offers(self._catalog).items[a.offer.key])
+            elif (card, name) in self._edits:
+                self._have_in_sockets(card, self._in_save(card).sockets)
         elif card.startswith(M.CARD):
             self.map.set(card, False)
         elif card.startswith(P.CARD):
@@ -2641,7 +2851,10 @@ class OpenSave:
         elif card.startswith(N.CARD):
             self.journal.set(card, False)
         else:
-            self._edits.pop((card, name), None)
+            with self._all_or_nothing():
+                if name == COUNT:
+                    self._back_in_sockets(card)
+                self._edits.pop((card, name), None)
 
     def discard(self) -> tuple:
         """Take back every change. What comes back is for
@@ -2651,7 +2864,8 @@ class OpenSave:
             del self._slots[card]
         self._edits.clear()
         self._added.clear()
-        for part in (self._stored, self._gone, self._on, self._off):
+        for part in (self._stored, self._gone, self._on, self._off,
+                     self._came_out):
             part.clear()
         return was
 
@@ -2659,13 +2873,14 @@ class OpenSave:
         """Have the changes that were there at :meth:`discard` again, in
         place of those there are now."""
         self.discard()
-        edits, added, stored, gone, on, off = was
+        edits, added, stored, gone, on, off, came_out = was
         self._edits.update(edits)
         self._added.update(added)
         self._stored.update(stored)
         self._gone.update(gone)
         self._on.update(on)
         self._off.update(off)
+        self._came_out.update(came_out)
         self._slots.update({card: a.slot for card, a in added.items()})
 
 
@@ -2784,9 +2999,21 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
           for c, slot in doc._on.items()),
         *((doc._held_at[c], to, slot)
           for c, (slot, _i, to) in doc._off.items()))]
+    gone = {x.path for x in leaving}        # these go as a whole
     for (card, name), value in edits.items():
         if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD)) \
                 or card in (C.CARD, L.CARD, B.CARD, SEEN):
+            continue
+        if name == SOCKETS:
+            path = doc._at.get(card) or doc._held_at[card]
+            x = _thing(body, path)
+            inside = () if x is _part_at(body, path) else ("_item",)
+            wear = X.wear(x) | {
+                k: o.wear for k in X.comes_out(value, X.opened(x))
+                if (o := I.offers(doc._catalog).items.get(k))}
+            wanted |= {(*path, *inside, *at): (old, new)
+                       for at, old, new in X.put(x, value, wear)
+                       if path not in gone}
             continue
         block, bags, nth, items, i = doc._at[card]
         x = body.blocks[block].list(bags)[nth].list(items)[i]
@@ -2801,14 +3028,13 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
             # else that goes with the whole thing
             wanted[(*doc._at[card], stored)] = (old, new)
     if _ALL_SEEN in edits:
-        gone = {x.path for x in leaving}
         for path in doc._marked:
             block, bags, nth, items, i = path
             x = body.blocks[block].list(bags)[nth].list(items)[i]
             old = x.raw("_isNewMark")
             # the game leaves it out of what was seen
             x.values[x.type.index["_isNewMark"]] = None
-            if path not in gone:            # that goes with the whole thing
+            if path not in gone:
                 wanted[(*path, "_isNewMark")] = old, None
     if added or leaving:
         wanted |= _put_things(

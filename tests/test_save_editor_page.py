@@ -361,7 +361,7 @@ def test_search_and_what_cannot_be_changed(opened, place):
     click(p._kind_buttons["worn"])
     assert p._kind_buttons["worn"].text() == "Worn gear (1)"
     p._take_first()
-    assert "Worn gear can't be changed" in texts(p)
+    assert "The numbers of worn gear can't be changed" in texts(p)
     assert p._editor.field(D.ITEM_CARD, S.REFINE) is None
     p._search.setText("nothing like it")
     assert p._found.text() == "Nothing here has that name."
@@ -672,7 +672,7 @@ def test_adding_items_from_the_page(opened, place):
     open_first(p)
 
     def bread(box):
-        assert box.list.entries.rowCount() == 15    # what can be added
+        assert box.list.entries.rowCount() == 18    # what can be added
         assert not box.yesButton.isEnabled()        # nothing is chosen
         box.accept()
         assert "Click an item" in box.message.text()

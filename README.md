@@ -2,8 +2,8 @@
 
 Changes your own Crimson Desert saves: items and their numbers, the bag and
 storage, skills, quests, the map, the journal, people, the camp, your looks and
-more. You can put gear on and take it off, and delete items, also ones that a
-mod left behind. It is meant to help you finish the game to 100 %.
+more. You can put gear on and take it off, open its sockets and change the abyss
+gear in them, and delete items, also ones that a mod left behind. It is meant to help you finish the game to 100 %.
 
 It is free, made by players, and not connected with Pearl Abyss.
 
@@ -13,6 +13,11 @@ Get it for Windows, Mac, Linux and SteamOS from
 [Releases](https://github.com/AgentKush/cd-save-editor/releases/latest).
 
 - **Windows** may warn about an unknown app: *More info > Run anyway*.
+- **A virus scanner** may warn too. The app is written in Python and packed with
+  [PyInstaller](https://pyinstaller.org), and some scanners distrust everything
+  made with that. All of the code is here, and GitHub
+  [builds the downloads](https://github.com/AgentKush/cd-save-editor/actions)
+  from it in the open.
 - **A Mac** blocks it the first time. Open it once, then go to *System Settings >
   Privacy & Security > Open Anyway*.
 - **Linux, SteamOS**: see below.
