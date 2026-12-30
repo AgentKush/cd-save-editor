@@ -359,7 +359,6 @@ def test_a_cresset_is_completed_and_its_puzzle_stays(make, sealed):
     p = make()
     j = p._journal
     go(p, "Secret Places")
-    assert "Nobody has tried this with an Abyss Cresset" in panel(p)
     assert "Its puzzle stays unsolved in the world" in panel(p)
     b, about = j._do[N.END]
     assert "gives you the reward" in about.text()
@@ -374,7 +373,6 @@ def test_a_cresset_is_completed_and_its_puzzle_stays(make, sealed):
     said = sealed["said"][-1]
     assert "1 challenge will be completed" in said
     assert "stay unsolved in the world" in said
-    assert "Nobody has tried it with Abyss Cressets yet" in said
     assert "8 sealed" not in said
     assert changes(p) == ["Challenges, Secret Places: 1 completed"]
 
@@ -402,7 +400,6 @@ def test_cressets_have_a_tick_of_their_own(make, monkeypatch):
     click(j._all_do)
     assert changes(p) == ["Challenges: 6 completed"]
     assert "Abyss Cressets stay unsolved in the world" in said[-1]
-    assert "Nobody has tried it with Abyss Cressets yet" in said[-1]
 
 
 def test_the_button_says_what_happens(make, monkeypatch):
@@ -630,7 +627,6 @@ def test_challenges_that_arent_sealed(make, monkeypatch):
     assert foot(p, "Games").do.text() == "Complete all 4"
     click(foot(p, "Games").do)              # a card of nothing else
     assert "4 challenges will be completed" in said[-1]
-    assert "Nobody has tried it with challenges without a sealed" in said[-1]
     assert "ready" not in said[-1] and "8 sealed" not in said[-1]
     assert changes(p) == ["Challenges, Games: 4 completed"]
     click(foot(p, "Games").do)
@@ -642,7 +638,6 @@ def test_challenges_that_arent_sealed(make, monkeypatch):
     click(j._all_do)
     tick.append(True)
     click(j._all_do)
-    assert "Nobody has tried it with challenges" in said[-1]
     assert changes(p) == ["Challenges: 9 completed"]
     click(j._all_do)
     go(p, "Games")
@@ -653,7 +648,7 @@ def test_challenges_that_arent_sealed(make, monkeypatch):
         click(j.board.find("tile", key))
         assert about in j._do[N.END][1].text()
         assert j._do[N.READY][0].isHidden() and j._do[N.OPEN][0].isHidden()
-        assert "Nobody has tried this change" in panel(p)
+        assert "keeps a backup of your save" in panel(p)
     click(j._do[N.END][0])
     assert changes(p) == [f"Games, Game {Q.PRIZE}: completed"]
 
@@ -794,7 +789,7 @@ def test_everything_at_once(make, asked):
     assert (title, yes) == ("Unlock everything?", "Unlock 8 entries")
     assert "This unlocks 8 entries. You will see names and pictures from " \
         "later in the story." in text
-    assert "Nobody has tried this change" in text
+    assert "keeps a backup of your save" in text
     asked["yes"] = True
     j._box_do.setFocus()
     QTest.keyClick(j._box_do, Qt.Key.Key_Space)
@@ -838,7 +833,7 @@ def test_the_rest_of_the_knowledge_anyway(make, asked, anyway):
     assert not changes(p)
     [said] = anyway["said"]
     assert "This unlocks 9 entries" in said and "may skip a step" in said
-    assert "Nobody has tried this in the game" in said and "backup" in said
+    assert "keeps a backup of your save" in said
     assert "papers" not in said and "rematches" not in said
     anyway["yes"] = True
     click(j._rest_do)
@@ -863,7 +858,7 @@ def test_the_rest_of_the_challenges_anyway(make, anyway):
     click(j._rest_do)
     [said] = anyway["said"]
     assert "You won't get these rewards: A lamp." in said
-    assert "Nobody has tried this in the game" in said
+    assert "keeps a backup of your save" in said
     assert e.tile_state(e.tile(Q.PLACE)) == N.COMING
     assert j._rest_box.isHidden() and len(changes(p)) == 1
     click(j._all_do)                                # Take it back

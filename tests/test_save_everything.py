@@ -238,7 +238,7 @@ def test_challenges_nobody_tried_are_asked_for(make):  # noqa: F811
     assert area(with_, E.CHALLENGES).adds - area(
         without, E.CHALLENGES).adds == with_.sealed.plain <= more
     if more:
-        assert any("nobody has tried" in why for _n, why in area(
+        assert any("No sealed artifact." in why for _n, why in area(
             without, E.CHALLENGES).left)
 
 

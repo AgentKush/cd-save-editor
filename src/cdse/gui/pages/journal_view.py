@@ -1086,8 +1086,7 @@ class JournalView(QWidget):
                 tr("save.journalui.help_quests"),
                 tr("save.journalui.help_challenges_new"))))
         return "\n".join(filter(None, (
-            e.knowledge_note, tr("save.journalui.help_knowledge"),
-            tr("save.journalui.help_knowledge_new"))))
+            e.knowledge_note, tr("save.journalui.help_knowledge"))))
 
     def _challenges(self) -> list[Section]:
         e = self._edits

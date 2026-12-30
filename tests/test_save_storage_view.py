@@ -199,7 +199,6 @@ def test_a_quest_asks_before_things_move(make, dialogs):  # noqa: F811
     (text,) = said
     for part in ("The rewards need 1 slot. Your bag has 0. " + MOVES,
                  "This moves: Sydmon Sword.", "It stays as it is",
-                 "Nobody has tried this in the game yet",
                  "The game may put some of the rewards in Private Storage"):
         assert part in text, part
     assert changes(p)[-1] == (

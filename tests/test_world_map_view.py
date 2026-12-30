@@ -145,7 +145,7 @@ def test_what_it_says(page):
     p, v = page, page._map
     assert p._side.isHidden() and p._editor.isHidden() and v.isVisible()
     texts = "\n".join(w.text() for w in v._panel.findChildren(QLabel))
-    assert "Nobody has tried the rest there yet" in texts
+    assert "have been seen working in the game" in texts
     assert "a quest or challenge checks them" in texts
     assert "Recommended" not in said(p, M.LORE)
     assert "Spoilers:" in said(p, M.LORE)

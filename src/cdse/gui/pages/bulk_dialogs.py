@@ -481,8 +481,6 @@ class SealedDialog(_Bulk):
             else "save.all.sealed_yes_ready"))
         self._LAST = " ".join((
             *([] if self._plain else [tr("save.all.tried")]),
-            *([tr("save.all.tried_not_plain")] if got.plain else []),
-            *([tr("save.all.tried_not_cressets")] if got.cressets else []),
             tr("save.all.backup")))
         self._end_with("" if got.ended or got.ready else tr(
             "save.all.sealed_bag_full" if got.full or got.kept else

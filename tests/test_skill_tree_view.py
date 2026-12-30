@@ -331,7 +331,7 @@ def test_skills_the_game_teaches(page, research):
     assert s.level(X.HARDY) == 1 and "Hardy level 2 waits" \
         in research["said"][0]
     assert "Camp Funds" not in research["said"][0]
-    assert "running game" in research["said"][0]
+    assert "keeps a backup" in research["said"][0]
     research["yes"] = True
     s._places = {X.RESEARCH: (0, 0)}
     click(v._up)

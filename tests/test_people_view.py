@@ -496,7 +496,7 @@ def test_trust_with_everybody(make, monkeypatch):
     assert "still owe you a thank-you gift" in said[0]
     assert "2 who still owe you a gift to 99" in said[0]
     assert "Trust with 1 animal will go to 99." in said[0]
-    assert "pets and mounts" not in said[0] and "running game" in said[0]
+    assert "pets and mounts" not in said[0] and "keeps a backup" in said[0]
     assert "marked as met" not in said[0] and "Doris" not in said[0]
     said = ask_trust(monkeypatch, full=1, unmet=True)
     click(most)
@@ -619,7 +619,7 @@ def test_a_number_counts_while_it_is_typed(make):
 def test_what_is_said_of_a_gift(make):
     v = make()._people
     v.show_person(P.ANNA)
-    assert "thank-you gift at 100: Pie. Nobody has tried" in panel(v)
+    assert "thank-you gift at 100: Pie. It isn't certain" in panel(v)
     v.show_person(P.HANS)
     text, box = panel(v), v._boxes[0]
     assert "The Tongs. Save Editor knows of nothing else" in text
@@ -671,7 +671,7 @@ def test_what_is_locked_says_why(make):
     v.show_person(P.ANNA)
     text = panel(v)
     assert "Bond and romance" in text and "Locked. Bond is a number" in text
-    assert "Nobody has tried a changed Trust in the running game" in text
+    assert "Only this one is changed" in text
     assert "set 99 and earn the last point" in text
 
 

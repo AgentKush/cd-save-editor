@@ -195,7 +195,7 @@ def test_following_a_line_and_taking_it_back(make):  # noqa: F811
     click(button(q, "Track this: Send a scout"))
     assert changes(p) == ["Now tracked: Send a scout (A New Camp)"]
     said = words(q.panel)
-    assert "when you have saved" in said and "Nobody has tried" in said
+    assert "when you have saved" in said and "keeps a backup" in said
     click(button(q, "Take it back: Send a scout"))
     assert not changes(p)
     click(button(q, "Track this: Send a scout"))

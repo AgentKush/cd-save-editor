@@ -98,7 +98,7 @@ def test_a_number_up_to_240(make, ask, mods):  # noqa: F811
     click(p._size)
     assert "needs no mod" in said[0]
     assert "when you use them later, up to 240" in said[0]
-    assert "nobody has tried this" in said[0]
+    assert "keeps a backup" in said[0]
     assert changes(p) == ["Bag: 50 \u2192 120 slots"]
     assert p._room.text() == \
         STACKS.format(23, 50) + " 120 slots once you save."

@@ -56,8 +56,7 @@ def test_it_is_under_the_money(stood):
     b = p._editor._buttons[tr(PLACE)]
     text = drawn(p)
     for part in ("Your camp is at Howling Hill.", "walk around freely",
-                 "horse and companions aren't moved",
-                 "Nobody has tried this in the game yet"):
+                 "horse and companions aren't moved"):
         assert part in text
     assert b.text() == "Move my character there" and b.isEnabled()
     click(b)

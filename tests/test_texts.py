@@ -152,3 +152,7 @@ def test_no_key_is_written_twice():
         json.loads(f.read_text(encoding="utf-8-sig"),
                    object_pairs_hook=pairs)
     assert twice == {}
+
+
+def test_nothing_says_that_nobody_has_tried_it(en):
+    assert not [k for k, v in en.items() if "nobody has tried" in v.lower()]

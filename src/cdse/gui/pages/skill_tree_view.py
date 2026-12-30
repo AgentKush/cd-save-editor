@@ -1802,8 +1802,7 @@ class SkillTreeView(QWidget):
                    name=s.book.nodes[k.key][1].name),
                 trn("save.map.free_gets" if len(who) == 1
                     else "save.map.free_gets_each", lv.cost,
-                    names=T._and(who)) if who else "",
-                tr("save.map.free_untried")))), 13, "dim"))
+                    names=T._and(who)) if who else ""))), 13, "dim"))
         elif not s.why_not(k.key, n):
             more = [tr("save.map.whose_skill",
                        name=s.book.nodes[x][1].name, skill=s.book.name(x))
@@ -1812,8 +1811,7 @@ class SkillTreeView(QWidget):
             add(self._label(" ".join(filter(None, (
                 tr("save.map.free_without_links"),
                 tr("save.map.free_brings", skills=T._and(more))
-                if more else "",
-                tr("save.map.free_untried")))), 13, "dim"))
+                if more else ""))), 13, "dim"))
         if lv.price:
             add(self._label(tr("save.map.game_price", price=lv.price), 13,
                             "dim"))

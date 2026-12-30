@@ -69,7 +69,7 @@ def test_the_button_asks_first(make, asked):  # noqa: F811
                  "skip 3 building jobs", "4,500 Greymane Contribution",
                  "2 livestock capacity increases", "in the game instead",
                  "only uses the first 440 slots", "take this back",
-                 "nobody has tried this", "keeps a backup"):
+                 "Experimental", "keeps a backup"):
         assert part in text
     assert not changes(p)
 

@@ -1706,15 +1706,13 @@ class SaveEditorPage(QWidget):
             return tr("save.page.as_in_save", item=title)
         it = self._doc.item(card)
         if it.worn:
-            said = tr("save.page.is_put_on", item=title)
-        elif it.only_shown:
-            said = tr("save.page.goes_to_place", item=title, place=tr(
+            return tr("save.page.is_put_on", item=title)
+        if it.only_shown:
+            return tr("save.page.goes_to_place", item=title, place=tr(
                 "save.page.special_good" if it.only_shown == K.SPECIAL_GOODS
                 else "save.page.key_items"))
-        else:
-            said = tr("save.page.off_to_storage" if it.stored else
-                      "save.page.goes_to_bag", item=title)
-        return " ".join((said, tr("save.page.not_tried")))
+        return tr("save.page.off_to_storage" if it.stored else
+                  "save.page.goes_to_bag", item=title)
 
     def remove_item(self) -> None:
         """Take what is chosen out of the save for good."""
