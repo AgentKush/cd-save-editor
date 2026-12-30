@@ -50,7 +50,24 @@ if page := os.environ.get("CDSE_NEXUS_PAGE"):
     datas.append((str(mark), "."))
 
 binaries = list(frame_binaries)
+version = None
 if sys.platform == "win32":
+    # What Windows shows as the file's details. Without them, virus scanners
+    # trust a program less.
+    from PyInstaller.utils.win32 import versioninfo as V
+    numbers = (*map(int, __version__.split(".")), 0, 0, 0)[:4]
+    version = V.VSVersionInfo(
+        ffi=V.FixedFileInfo(filevers=numbers, prodvers=numbers),
+        kids=[V.StringFileInfo([V.StringTable("040904B0", [
+            V.StringStruct(name, text) for name, text in (
+                ("CompanyName", "AgentKush"), ("FileDescription", APP_NAME),
+                ("FileVersion", __version__), ("ProductName", APP_NAME),
+                ("ProductVersion", __version__),
+                ("OriginalFilename", f"{APP_NAME}.exe"),
+                ("LegalCopyright", "AgentKush, GPL 3"),
+                ("Comments",
+                 "https://github.com/AgentKush/cd-save-editor"))])]),
+              V.VarFileInfo([V.VarStruct("Translation", [0x409, 1200])])])
     # Qt asks for icuuc.dll, which is a part of Windows but not of Wine
     binaries += [(f"vendor/icu/{n}.dll", "PySide6")
                  for n in ("icu", "icuuc", "icuin")]
@@ -109,4 +126,4 @@ else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas,
               name=APP_NAME if sys.platform == "win32"
               else "crimson-desert-save-editor",
-              console=False, upx=False, icon=str(icon))
+              console=False, upx=False, icon=str(icon), version=version)
