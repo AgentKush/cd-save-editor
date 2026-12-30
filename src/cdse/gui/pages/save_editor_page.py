@@ -97,7 +97,7 @@ from cdse.gui.pages.widgets import (
 from cdse.gui.pages.world_map_view import WorldMapView
 from cdse.gui.pages.worn_view import WornView
 from cdse.i18n import tr, trn
-from cdse.platform import IS_LINUX, is_mac_game, open_path
+from cdse.platform import IS_LINUX, is_mac_game
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,6 @@ class SaveEditorPage(QWidget):
         self._filled: dict[str, list[int]] = {}
         self._adding = I.BAG                    # where the next new one goes
         self._put_back: tuple | None = None     # what was discarded
-        self._bag_mod: Path | None = None       # where it was saved to
         self._tasks: list[Task] = []            # the one at work, or none
         self._then: Callable[[Task], None] | None = None
         self._writing = self._closed = False
@@ -1806,14 +1805,15 @@ class SaveEditorPage(QWidget):
             self._say(tr("save.page.storage_goes_back", n=slots))
 
     def change_bag(self) -> None:
-        """Ask how big the bag is to be. For more than the game gives, the
-        mod that goes with it is saved to a file first."""
+        """Ask how big the bag is to be. The mod for more than the game
+        gives can be saved from there too."""
         doc = self._doc
         self._editor.settle()
         if self._tasks:
             return
         try:
-            box = BagDialog(doc, self._no_mod(), self.window())
+            box = BagDialog(doc, self._save_mod, self._no_mod(),
+                            self.window())
         except S.SaveProblem as e:
             self._say(str(e), "bad")
             return
@@ -1823,10 +1823,7 @@ class SaveEditorPage(QWidget):
             slots = box.slots
         finally:
             box.deleteLater()
-        needs = slots > doc.bag_most and slots != doc.bag_size
-        if needs and not self._mod_saved():
-            return
-        self._set_bag(slots, needs)
+        self._set_bag(slots)
 
     def _no_mod(self) -> str:
         """Why no mod can help here, or ""."""
@@ -1834,26 +1831,18 @@ class SaveEditorPage(QWidget):
         return tr("save.page.mod_not_on_mac") \
             if game is not None and is_mac_game(game) else ""
 
-    def _mod_saved(self) -> bool:
-        """Ask where the mod is to go, and save it there. It is the same for
-        every size, so once is enough."""
-        if self._bag_mod is not None and self._bag_mod.is_file():
-            return True
+    def _save_mod(self) -> Path | None:
+        """Ask where the mod is to go, and save it there."""
         to = pick_new_file(
             self.window(), tr("save.page.bag_save_mod", mod=B.MOD_NAME),
             B.MOD_FILE, "Mod (*.json)")
         if not to:
-            return False
-        try:
-            B.save_mod(Path(to))
-        except D.MakerError as e:
-            self._say(str(e), "bad")
-            return False
-        self._bag_mod = Path(to)
-        return True
+            return None
+        B.save_mod(Path(to))
+        return Path(to)
 
-    def _set_bag(self, slots: int, mod: bool = False) -> None:
-        doc, needed = self._doc, self._doc.bag_needs_mod
+    def _set_bag(self, slots: int) -> None:
+        doc = self._doc
         try:
             doc.set_bag_size(slots)
         except (S.SaveProblem, D.MakerError) as e:
@@ -1861,23 +1850,10 @@ class SaveEditorPage(QWidget):
             self._say(str(e), "bad")
             return
         self._after_edit()
-        left, n = self._mod_left(needed), f"{slots:,}"
-        if not doc.bag_change:
-            self._say(tr("save.page.bag_stays", n=n) + left, "label")
-        elif not mod:
-            self._say(tr("save.page.bag_grows", n=n) + left)
+        if doc.bag_change:
+            self._say(tr("save.page.bag_grows", n=f"{slots:,}"))
         else:
-            self._say(
-                tr("save.page.bag_grows_mod", n=n, mod=B.MOD_NAME),
-                "good", tr("gamedata.open_folder"),
-                lambda: open_path(self._bag_mod.parent))
-
-    def _mod_left(self, needed: bool) -> str:
-        """What to add when the bag was to need the mod (``needed``) and does
-        no more: it may still be in use."""
-        if not needed or self._doc.bag_needs_mod:
-            return ""
-        return " " + tr("save.page.mod_left", mod=B.MOD_NAME)
+            self._say(tr("save.page.bag_stays", n=f"{slots:,}"), "label")
 
     # ── the list of changes ────────────────────────────────────────────
 
@@ -1928,7 +1904,7 @@ class SaveEditorPage(QWidget):
         def count() -> int:
             # what only follows from others needn't be told
             return sum(not c.follows for c in self._doc.changes())
-        n, needed = count(), self._doc.bag_needs_mod
+        n = count()
         try:
             self._doc.undo(change)
         except S.SaveProblem as e:
@@ -1936,8 +1912,7 @@ class SaveEditorPage(QWidget):
             return
         more = n - count() - 1
         said = trn("save.page.undone_too", more) if more > 0 else ""
-        if said := " ".join(filter(None, (
-                said, self._doc.went(), self._mod_left(needed).strip()))):
+        if said := " ".join(filter(None, (said, self._doc.went()))):
             self._say(said, "label")
         self._after_edit()
 
@@ -1989,12 +1964,10 @@ class SaveEditorPage(QWidget):
 
     def discard(self) -> None:
         self._editor.settle()
-        needed = self._doc.bag_needs_mod
         self._put_back = self._doc.discard()
         self._after_edit()
         self._show_item()                   # a number that wasn't taken too
-        said = tr("save.page.discarded")
-        self._say(said + self._mod_left(needed), "label",
+        self._say(tr("save.page.discarded"), "label",
                   tr("save.page.bring_back"), self._bring_back)
 
     def _bring_back(self) -> None:
@@ -2051,7 +2024,6 @@ class SaveEditorPage(QWidget):
                   # MONEY_ROW is K.AMMO too
                   if (at := self._at[kind]) not in (None, MONEY_ROW)}
         self._map.saved(self._doc)
-        mod = self._doc.bag_change and self._doc.bag_needs_mod
         self._doc, _backup = task.result
         self._put_back = None
         for kind, at in places.items():     # places move up for a new item
@@ -2064,8 +2036,6 @@ class SaveEditorPage(QWidget):
         self._show_changes(False)
         said = [tr("save.page.saved_in", slot=self._doc.slot.label),
                 tr("save.page.find_it_in_game"), tr(_STEAM)]
-        if mod:
-            said.insert(1, tr("save.page.mod_must_be_on", mod=B.MOD_NAME))
         self._say(" ".join(said), "good", tr("save.page.show_backups"),
                   self._backups_of_open)
 
@@ -2190,13 +2160,9 @@ def _room_text(doc: S.OpenSave) -> str:
 
 
 def _bag_button(doc: S.OpenSave) -> str:
-    """What the button for the size of the bag says, or "" when there is
-    nothing to choose."""
-    try:
-        doc.bag_setting()
-    except S.SaveProblem:
-        return ""
-    return tr("save.page.change_bag_size")
+    """What the button for the size of the bag says, or "" when nothing is
+    known of it."""
+    return "" if doc.bag_note else tr("save.page.change_bag_size")
 
 
 def _changes(n: int) -> str:

@@ -17,7 +17,8 @@ which, and builds them). A thing can also move from the bag to the storage,
 where it keeps all it has but the number of its slot. That happens by itself
 when the bag is too full for the rewards of what is completed. The storage
 gets its 1,000 slots with the full-size camp (``save_camp``), and the bag any
-size up to that, past 240 only with a mod (``save_bag``). The camp's
+size up to what the game gives: 240 slots, or 1,000 while the mod for that is
+on (``save_bag``). The camp's
 resources are in a list of their own (``save_supplies``). The character can
 be put in the camp (``save_place``), wherever that is by then. The skills
 (``skill_tree``), the world map (``save_map``), the people (``save_people``)
@@ -572,6 +573,8 @@ class OpenSave:
         self._about = about
         self._raw, self._lobby, self._body = raw, lobby, body
         self._catalog = catalog
+        #: the numbers of the bag with a mod that is on, or None
+        self._mod_room = B.with_mods(catalog)
         #: card id -> the item's place in the body
         self._at: dict[str, tuple] = {}
         #: (card id, setting) -> the new stored value
@@ -785,6 +788,7 @@ class OpenSave:
         from the worker that read them."""
         out = OpenSave(self.slot, self._raw, self._lobby, self._body,
                        self._about, self._catalog)
+        out._mod_room = self._mod_room      # what it says goes for both
         out.bring_back(self.changes_now() if changes is None else changes)
         for mine, read in ((self.map, out.open_map),
                            (self.people, out.open_people),
@@ -893,8 +897,7 @@ class OpenSave:
         got = Q.Bag(count, slots, sum(n not in taken for n in range(room)),
                     quest_room, frozenset(fixed), left,
                     why or tr("save.save.quest_no_numbers"), why,
-                    room if self.bag_needs_mod
-                    or any(n >= room for n in taken) else 0,
+                    room if any(n >= room for n in taken) else 0,
                     movable=len(self._movable()), chest=self._chest_free(),
                     stores=self._gifts_stored())
         self._had = now, got
@@ -903,18 +906,22 @@ class OpenSave:
     # -- the Private Storage --------------------------------------------
 
     def _bag_size(self, was: bool = False) -> int | None:
-        """The slots of the bag that count, None when the game's tables
-        don't say. Those the game only gives with a mod don't: nothing here
-        knows whether that will be on. ``was`` leaves out the changes."""
-        size = I.bag_room(self._catalog)
-        return None if size is None \
-            else min(self.bag_size if was else self.bag_next, size[1])
+        """The slots of the bag, None when the game's tables don't say.
+        ``was`` leaves out the changes."""
+        return None if self._room is None \
+            else self.bag_size if was else self.bag_next
+
+    @property
+    def _room(self) -> tuple[int, int] | None:
+        """The slots the bag starts with and its most, with a mod that is
+        on."""
+        return self._mod_room or I.bag_room(self._catalog)
 
     @property
     def bag_size(self) -> int:
-        """The slots of the bag as the save has it. The game may give fewer:
-        :attr:`bag_most`."""
-        return I.bag_room(self._catalog)[0] + self._more_slots
+        """The slots the game gives the bag of the save."""
+        start, most = self._room
+        return min(start + self._more_slots, most)
 
     @property
     def bag_next(self) -> int:
@@ -923,8 +930,27 @@ class OpenSave:
 
     @property
     def bag_most(self) -> int:
+        """The most slots the bag can have here: what the game gives a save
+        with all it adds itself."""
+        (own, full), (start, most) = I.bag_room(self._catalog), self._room
+        return min(start + full - own, most)
+
+    @property
+    def bag_own_most(self) -> int:
         """The most slots the game gives the bag without a mod."""
         return I.bag_room(self._catalog)[1]
+
+    @property
+    def bag_mod(self) -> bool:
+        """Whether a mod that makes the bag bigger is on."""
+        return self._mod_room is not None
+
+    @property
+    def bag_with_mod(self) -> int:
+        """How many slots the bag has with the mod of ``save_bag``."""
+        start, _most = self._room
+        more = self.bag_next - start
+        return min(I.bag_room(self._catalog)[0] + B.MORE + more, B.MOST)
 
     @property
     def bag_used(self) -> int:
@@ -934,7 +960,7 @@ class OpenSave:
     @property
     def bag_past(self) -> int:
         """How many of those are past what the game gives without a mod."""
-        return sum(n >= self.bag_most for n in self._taken_in(BAG))
+        return sum(n >= self.bag_own_most for n in self._taken_in(BAG))
 
     @property
     def bag_change(self) -> bool:
@@ -942,33 +968,27 @@ class OpenSave:
         return _SIZE in self._edits
 
     @property
-    def bag_needs_mod(self) -> bool:
-        """Whether the save has, with the changes, a bag that the game cuts
-        without a mod."""
-        return not self.bag_note and self.bag_next > self.bag_most
-
-    @property
     def bag_note(self) -> str:
         """Why nothing is known of the bag's size, or ""."""
         if self._catalog is None:
             return tr("save.save.bag_no_items")
         if not I.knows(self._body.types) \
-                or I.bag_room(self._catalog) is None:
+                or self._room is None:
             return tr("save.save.bag_size_unknown")
         return ""
 
     def bag_setting(self) -> Setting:
         """The size of the bag to choose: never less than the save has, nor
-        so few that something stands past the end. Raises
+        so few that something stands past the end when more would do. Raises
         :class:`SaveProblem` when there is nothing to choose."""
         if self.bag_note:
             raise SaveProblem(self.bag_note)
-        size = self.bag_size
+        size, hi = self.bag_size, self.bag_most
+        if size >= hi:
+            raise SaveProblem(tr("save.save.bag_at_most", slots=f"{size:,}"))
         # what moves to the storage may still come back
-        lo = max(size, 1 + max(self._taken | self._taken_in(BAG), default=0))
-        hi = max(B.MOST, self.bag_most)
-        if lo > hi or size == hi:
-            raise SaveProblem(tr("save.save.bag_at_most", slots=f"{hi:,}"))
+        far = 1 + max(self._taken | self._taken_in(BAG), default=0)
+        lo = min(max(size, far), hi)
         return Setting(B.SLOTS, tr("save.save.bag_slots"),
                        max(self.bag_next, lo), size, lo, hi)
 
@@ -979,13 +999,12 @@ class OpenSave:
             raise SaveProblem(self.bag_note)
         if slots != self.bag_size:
             slots = check_value(self.bag_setting(), slots)
-        then = min(slots, self.bag_most)
         for card, a in self._added.items():
-            if a.place == BAG and a.slot >= then:
+            if a.place == BAG and a.slot >= slots:
                 raise SaveProblem(tr("save.save.bag_new_past_end",
                                      item=self.item(card).title))
         for card, (slot, _instead, place) in self._off.items():
-            if slot >= then and place == BAG:
+            if slot >= slots and place == BAG:
                 raise SaveProblem(tr("save.save.needs_its_slot",
                                      item=self.item(card).title))
         old = self.journal.problem() if self.journal is not None else ""
@@ -1761,7 +1780,7 @@ class OpenSave:
                 there[key] -= 1
                 taken, size = (
                     self._kept_in(place, moves),
-                    I.bag_room(self._catalog)[1] if place == BAG
+                    self._room[1] if place == BAG
                     else self.storage_fills)
                 taken = taken | {a.slot for a in added if a.place == place}
                 added.append(_Added(
@@ -2249,9 +2268,6 @@ class OpenSave:
             if card == B.CARD:
                 before, after = f"{self.bag_size:,}", f"{value:,}"
                 out.append(Change(f"{card}|{name}", tr(
-                    "save.save.change_bag_mod", before=before, after=after,
-                    most=f"{self.bag_most:,}", mod=B.MOD_NAME)
-                    if value > self.bag_most else tr(
                     "save.save.change_bag", before=before, after=after),
                     card))
                 continue
@@ -2801,7 +2817,7 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         block, bags, nth, _ = doc._path
         x, at = body.blocks[block].list(bags)[nth], "_varyExpandSlotCount"
         old, new = x.raw(at), x.bytes_for(
-            at, slots - I.bag_room(doc._catalog)[0])
+            at, slots - doc._room[0])
         x.values[x.type.index[at]] = new
         wanted[block, bags, nth, at] = old, new
     if (full := edits.get(_CAMP)) is not None:

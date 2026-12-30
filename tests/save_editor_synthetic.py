@@ -499,6 +499,13 @@ class FakeCatalog:
                         strict=True))
         return {n: room[n] for n in names}
 
+    #: the bag's two numbers in a mod that is on
+    served = None
+
+    def served_fields(self, stem, key, names):
+        assert (stem, key) == ("inventory", 2)
+        return self.served and dict(zip(names, self.served, strict=True))
+
     def item_title(self, key):
         r = self.records.get(key)
         return f"Item {key}" if r is None else r[0]

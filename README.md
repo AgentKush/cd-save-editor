@@ -71,9 +71,9 @@ folder: `%LOCALAPPDATA%\cdumm\save_backups`.
 - Things of a DLC are only for those who own it. For everyone else they are
   locked, and the app says why.
 - "Add an item" has no quest items and no money.
-- It installs no mods. A bag of more than 240 slots needs one, because the game
-  allows no more by itself. The app saves that mod as a file, and you add it to
-  CDUMM. On a Mac there is no way to use it yet.
+- It installs no mods. The game gives a bag 240 slots at most. For 1,000 it
+  needs a mod: the app saves that as a file, and you add it to CDUMM. While it
+  is on, the app uses all of its slots. On a Mac there is no way to use it yet.
 - Story spoilers stay hidden until you turn them on.
 
 ## Where it keeps its files

@@ -26,6 +26,7 @@ names come from the game's own text in that language when it is installed
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import re
@@ -1201,17 +1202,28 @@ class Catalog:
         except Exception as e:  # noqa: BLE001 - the caller says so
             logger.info("mod maker: %s not read: %s", stem, e)
             return None
-        if table is None or not table.has(key):
-            return None
-        order = [n for n, _d in table.fields]
-        rec, out = table.record(key), {}
-        for name in names:
-            node = table.vanilla_field(rec, order.index(name)) \
-                if name in order else None
-            if node is None:
+        return None if table is None else _fields_of(table, key, names)
+
+    def served_fields(self, stem: str, key: int, names: Iterable[str]
+                      ) -> dict[str, Any] | None:
+        """These fields of a record as a mod that is on has them, None when
+        no mod changes that table or it can't be read."""
+        try:
+            served = served_tables(self.game_dir, stem)
+            if not served:
                 return None
-            out[name] = C.to_py(node)
-        return out
+            # the game takes the DLC's record when there is one
+            for dlc in (True, False):
+                own = _peek_table(self.game_dir, stem, self._roots, dlc)
+                if own is None or not own.has(key):
+                    continue
+                body = served.get(f"{stem}.dlc_01" if dlc else stem)
+                return None if body is None else _fields_of(C.frame_table(
+                    body, own.header, own.fields, own.frame.key_size,
+                    table=stem), key, names)
+        except Exception as e:  # noqa: BLE001 - as if there was no mod
+            logger.info("mods: %s not read: %s", stem, e)
+        return None
 
     # -- DLC copies -----------------------------------------------------
 
@@ -1391,6 +1403,58 @@ def _table_bytes(stem: str, root: Path, last: Path,
             paz = last / TABLE_GROUP / paz.name
         got.append(bytes(_extract_from_paz(e, str(paz))))
     return got[0], got[1]
+
+
+def _fields_of(table: C.Table, key: int, names: Iterable[str]
+               ) -> dict[str, Any] | None:
+    """These fields of a record, None when it hasn't all of them."""
+    if not table.has(key):
+        return None
+    order = [n for n, _d in table.fields]
+    rec, out = table.record(key), {}
+    for name in names:
+        node = table.vanilla_field(rec, order.index(name)) \
+            if name in order else None
+        if node is None:
+            return None
+        out[name] = C.to_py(node)
+    return out
+
+
+def served_tables(game: Path, stem: str) -> dict[str, bytes]:
+    """The bodies of table ``stem`` and its DLC copies (``stem.dlc_01``) that
+    the mod manager CDUMM has the game read in place of its own. Only what
+    its plugin would take too: the list is for this very game, and each file
+    is the one that is listed."""
+    folder = game / "bin64"
+    if not (folder / "CdummRuntime.asi").is_file():
+        return {}
+    try:
+        lines = (folder / "cdumm" / "manifest.tsv").read_text(
+            "utf-8").splitlines()
+        size = (folder / "CrimsonDesert.exe").stat().st_size
+    except (OSError, UnicodeDecodeError):
+        return {}
+    head = lines[0].split("\t") if lines else []
+    if head[:2] != ["cdumm-runtime-manifest", "v=1"] \
+            or f"exe_size={size}" not in head:
+        return {}
+    files, out = folder / "cdumm" / "files", {}
+    for line in lines[1:]:
+        parts = line.split("\t")
+        if len(parts) != 4:
+            continue
+        name = parts[0].rsplit("/", 1)[-1].lower()
+        name, _, ext = name.rpartition(".")
+        if ext != "staticinfobody" or name.partition(".")[0] != stem:
+            continue
+        path = files / parts[1]
+        if not path.resolve().is_relative_to(files.resolve()):
+            continue
+        body = path.read_bytes()
+        if hashlib.sha256(body).hexdigest() == parts[3].lower():
+            out[name] = body
+    return out
 
 
 def _open_table(stem: str, roots: list[Path],

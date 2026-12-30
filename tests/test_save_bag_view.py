@@ -72,11 +72,11 @@ def mods(monkeypatch, tmp_path):
     got = SimpleNamespace(asked=0, answer=tmp_path / B.MOD_FILE, shown=[])
 
     def pick(_parent, title, name, _filters):
-        assert "Bigger bag" in title and name == B.MOD_FILE
+        assert "Bigger bag 1000" in title and name == B.MOD_FILE
         got.asked += 1
         return str(got.answer) if got.answer else ""
     monkeypatch.setattr(P, "pick_new_file", pick)
-    monkeypatch.setattr(P, "open_path", got.shown.append)
+    monkeypatch.setattr(V, "open_path", got.shown.append)
     monkeypatch.setattr(P, "is_mac_game", lambda _g: False)
     return got
 
@@ -96,7 +96,7 @@ def test_a_number_up_to_240(make, ask, mods):  # noqa: F811
     assert p._size.isVisible() and p._size.text() == SIZE
     said = ask(typed("120"))
     click(p._size)
-    assert "needs no mod" in said[0] and "Bigger bag" not in said[0]
+    assert "needs no mod" in said[0]
     assert "when you use them later, up to 240" in said[0]
     assert "nobody has tried this" in said[0]
     assert changes(p) == ["Bag: 50 \u2192 120 slots"]
@@ -109,68 +109,95 @@ def test_a_number_up_to_240(make, ask, mods):  # noqa: F811
     assert not mods.asked
 
 
-def test_max_goes_to_240_first(make, ask, mods):  # noqa: F811
+def test_max_goes_to_240(make, ask, mods):  # noqa: F811
     p = make("bag")
     seen = []
 
     def do(box) -> bool:
-        for _i in range(2):
-            seen.append(box.most.text())
-            click(box.most)
-            seen.append(box.slots)
-        assert not box.most.isEnabled()
+        assert box.most.text() == "Max (240)"
+        seen.append(words(box))
+        click(box.most)
+        seen.append(words(box))
+        assert box.slots == 240 and not box.most.isEnabled()
         return False
-    said = ask(do)
+    ask(do)
     click(p._size)
-    assert seen == ["Max (240)", 240, "Max (1,000)", 1000]
-    for part in ("two things that belong together", "Bigger bag",
-                 "saves the mod as a file for you. Add the file to CDUMM",
-                 "turn the mod on there and click Apply before",
-                 "should make the bag 240 slots again, and probably saves",
-                 "most new things won't fit", "take them out before",
-                 "add none any more", "one you use may be gone for nothing",
-                 "only puts things in the first 240",
-                 "nobody has tried this in the running game"):
-        assert part in said[0]
+    # what the mod gives goes by the number that is chosen
+    for text, now in zip(seen, ("810", "1,000"), strict=True):
+        assert "Up to 1,000 slots" in text
+        assert ("The mod Bigger bag 1000 gives your bag 760 more slots. This "
+                f"bag then has {now}. Nothing in your save changes") in text
+        assert "turn the mod on there and click Apply" in text
+        assert "take out what is past slot 240" in text
+    assert "add none any more" in seen[1]
+    assert "one you use may be gone for nothing" in seen[1]
     assert not changes(p) and not mods.asked
 
 
-def test_more_saves_the_mod(make, ask, mods):  # noqa: F811
+def test_the_mod_is_saved_from_there(make, ask, mods):  # noqa: F811
     p = make("bag")
-    ask(typed("600"))
+
+    def do(box) -> bool:
+        assert box.get_mod.text() == "Save the mod Bigger bag 1000 as a file"
+        click(box.get_mod)
+        assert json.loads(mods.answer.read_text(encoding="utf-8")) == B.mod()
+        assert "The mod is saved. Now add the file to CDUMM" in words(box)
+        assert box.get_mod.text() == "Open folder"
+        click(box.get_mod)
+        assert mods.shown == [mods.answer.parent] and mods.asked == 1
+        return False
+    ask(do)
     click(p._size)
-    assert mods.asked == 1
-    assert json.loads(mods.answer.read_text(encoding="utf-8")) == B.mod()
-    assert changes(p) == [("Bag: 50 \u2192 600 slots (more than 240 needs a "
-                          "mod like Bigger bag)")]
-    assert "is saved as a file. Add it to CDUMM, turn it on there and click " \
-           "Apply before you load" in p._said.text()
-    assert p._said_button.text() == "Open folder"
-    click(p._said_button)
-    assert mods.shown == [mods.answer.parent]
-    # it is the same for every size
-    ask(typed("700"))
+    # the save needs nothing for it
+    assert not changes(p) and not p._save.isEnabled()
+
+
+def test_a_full_size_bag_still_gets_the_mod(make, ask, mods):  # noqa: F811
+    p = make("bag")
+    ask(typed("240"))
     click(p._size)
-    assert mods.asked == 1
-    mods.answer.unlink()
-    ask(typed("600"))
-    click(p._size)
-    assert mods.asked == 2 and mods.answer.is_file()
     click(p._save)
     wait(lambda: not p._tasks)
-    assert "Before you load it, the mod Bigger bag has to be on in CDUMM. " \
-           "If it isn't yet, add its file there" in p._said.text()
-    assert p._kind == "bag" and p._room.text().startswith(
-        STACKS.format(23, 600) + " The game only gives more than 240 while a "
-        "mod like Bigger bag is on, and Save Editor only puts things in the "
-        "first 240.")
+    assert p._size.isVisible() and p._size.text() == SIZE
+
+    def do(box) -> bool:
+        assert not box.yesButton.isVisible()
+        assert box.cancelButton.text() == "Close" and not box.validate()
+        assert "already has 240 slots" in words(box)
+        assert "This bag then has 1,000." in words(box)
+        click(box.get_mod)
+        return False
+    ask(do)
+    click(p._size)
+    assert mods.asked == 1 and mods.answer.is_file() and not changes(p)
+
+
+def test_while_the_mod_is_on(make, ask, mods):  # noqa: F811
+    p = make("bag", counter_items=[Y.item(Y.GEM, 400, 1, 299)])
+    p._doc._mod_room = 810, 1000
+    p._after_edit()
+    assert p._room.text() == STACKS.format(24, 810) + (
+        " 1 thing is past slot 240. Take it out in the game before you turn "
+        "such a mod off.")
+
+    def do(box) -> bool:
+        assert not box.get_mod.isVisible()
+        text = words(box)
+        assert "A mod that makes the bag bigger is on" in text
+        assert "take out what is past slot 240" in text
+        assert "needs no mod" not in text and "Bigger bag" not in text
+        assert "Up to" not in text
+        return typed("900")(box)
+    ask(do)
+    click(p._size)
+    assert changes(p) == ["Bag: 810 \u2192 900 slots"]
 
 
 def test_nothing_is_cut_in_a_low_window(make, ask, mods):  # noqa: F811
     """The text by the list keeps its start, and the rest can be scrolled
     to; with room there is nothing to scroll."""
     p = make("bag", counter_items=[Y.item(Y.GEM, 400, 1, 299)])
-    ask(typed("600"))
+    ask(typed("240"))
     click(p._size)
     wait(lambda: not p._tasks)
     room, text = p._room, p._room._label
@@ -189,17 +216,24 @@ def test_nothing_is_cut_in_a_low_window(make, ask, mods):  # noqa: F811
     assert bar.maximum() + room.viewport().height() >= text.height()
 
 
-def test_without_the_mod_the_size_stays(make, ask, mods, tmp_path):  # noqa: F811
+def test_a_mod_that_isnt_saved(make, ask, mods, tmp_path):  # noqa: F811
     p = make("bag")
-    ask(typed("300"))
-    mods.answer = ""                        # nowhere to save it to
+
+    def do(box) -> bool:
+        mods.answer = ""                    # nowhere to save it to
+        click(box.get_mod)
+        assert mods.asked == 1 and "mod is saved" not in words(box)
+        mods.answer = tmp_path / "not there" / B.MOD_FILE
+        click(box.get_mod)
+        assert "couldn't be written. Try another folder" in words(box)
+        assert "not there" not in words(box)
+        mods.answer = tmp_path / B.MOD_FILE
+        click(box.get_mod)
+        assert "couldn't be written" not in words(box)
+        return False
+    ask(do)
     click(p._size)
-    assert mods.asked == 1 and not changes(p) and not p._save.isEnabled()
-    mods.answer = tmp_path / "not there" / B.MOD_FILE
-    click(p._size)
-    assert "so the size stays as it was" in p._said.text()
-    assert "not there" not in p._said.text()
-    assert not changes(p) and not p._save.isEnabled()
+    assert not changes(p) and mods.answer.is_file()
 
 
 def test_no_mod_for_the_games_mac_version(make, ask, mods, monkeypatch):  # noqa: F811
@@ -210,14 +244,14 @@ def test_no_mod_for_the_games_mac_version(make, ask, mods, monkeypatch):  # noqa
     tmp = mods.answer.parent
 
     def do(box) -> bool:
+        assert not box.get_mod.isVisible()
+        assert "Up to 1,000" not in words(box)
         click(box.most)
-        assert box.yesButton.isEnabled()        # 240 needs none
-        click(box.most)
-        assert not box.yesButton.isEnabled() and not box.validate()
-        return False
+        return True                             # 240 needs none
     said = ask(do)
     click(p._size)
     assert "no way to use it on a Mac yet" in said[0]
+    assert changes(p) == ["Bag: 50 \u2192 240 slots"]
 
 
 def test_a_number_that_isnt_taken(make, ask, mods):  # noqa: F811
@@ -245,17 +279,10 @@ def test_things_past_the_games_slots_are_told(make, ask, mods):  # noqa: F811
     assert p._room.text() == (
         STACKS.format(24, 50) + " 1 thing is past those. Most new things won't "
         "fit before fewer than 50 slots are used.")
-    seen = []
-
-    def do(box) -> bool:
-        seen.append((box.slots, box.most.text()))
-        return True
-    ask(do)
+    ask(lambda box: box.slots == 240 and not box.most.isEnabled())
     click(p._size)
     wait(lambda: not p._tasks)
-    assert seen == [(300, "Max (1,000)")] and p._doc.bag_next == 300
-    assert "Take it out in the game before you turn such a mod off" in \
-        p._room.text()
+    assert p._doc.bag_next == 240
 
 
 def test_more_things_than_slots(make):  # noqa: F811
@@ -269,41 +296,6 @@ def test_more_things_than_slots(make):  # noqa: F811
         r"stacks as several slots\. These take the most: .+ \(\d+\)\. In the "
         r"game you can't pick up new items until enough slots are free\.",
         p._room.text())
-
-
-def test_backpacks_between_need_the_mod(make, ask, mods):  # noqa: F811
-    p = make("bag")
-    said = ask(lambda box: typed("600")(box) and False)
-    click(p._size)
-    assert "up to 1,000, but only while the mod is on" in said[0]
-
-
-@pytest.mark.parametrize("how", ["undo", "discard", "smaller", "as it was"])
-def test_the_mod_that_is_left_is_told(make, ask, mods, how):  # noqa: F811
-    left = "This size doesn't need the mod Bigger bag any more."
-    p = make("bag")
-    ask(typed("600"))
-    click(p._size)
-    wait(lambda: not p._tasks)
-    assert left not in p._said.text()
-    if how == "undo":
-        p._undo(p._doc.changes()[0].id)
-    elif how == "discard":
-        p.discard()
-    else:
-        ask(typed("120" if how == "smaller" else "50"))
-        click(p._size)
-    assert left in p._said.text() and p._said_row.isVisibleTo(p)
-    assert bool(changes(p)) == (how == "smaller")
-    if how == "discard":                    # and it is needed again
-        p._bring_back()
-        assert p._doc.bag_needs_mod and left not in p._said.text()
-        return
-    # a size that never needed the mod says nothing of it
-    ask(typed("130"))
-    click(p._size)
-    p._undo(p._doc.changes()[0].id)
-    assert left not in p._said.text()
 
 
 def test_the_change_leads_to_the_bag(make, ask, mods):  # noqa: F811

@@ -256,6 +256,8 @@ _known: WeakKeyDictionary[Catalog, tuple[str, Offers]] = WeakKeyDictionary()
 _lock = threading.Lock()
 
 
+#: the slots a place for items starts with, and the most it can ever have
+ROOM_FIELDS = "_defaultSlotCount", "_maxSlotCount"
 #: what :func:`room_of` found
 _rooms: WeakKeyDictionary[Catalog, dict[int, tuple[int, int]]] = \
     WeakKeyDictionary()
@@ -266,11 +268,11 @@ def room_of(catalog: Catalog, inventory: int) -> tuple[int, int] | None:
     have. Read once: the page asks for every item it shows."""
     known = _rooms.setdefault(catalog, {})
     if inventory not in known:
-        r = catalog.other_fields("inventory", inventory,
-                                 ("_defaultSlotCount", "_maxSlotCount"))
+        r = catalog.other_fields("inventory", inventory, ROOM_FIELDS)
         if r is None:
             return None         # the next time may go better
-        known[inventory] = r["_defaultSlotCount"], r["_maxSlotCount"]
+        start, most = ROOM_FIELDS
+        known[inventory] = r[start], r[most]
     return known[inventory]
 
 

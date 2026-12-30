@@ -70,8 +70,7 @@ def test_only_what_is_about_the_mod_names_the_mod_manager(en):
         assert not [k for k, v in texts.items()
                     if k not in named and "PAZ" in v], f.name
     assert named == {
-        "save.page.bag_point_mod", "save.page.bag_grows_mod",
-        "save.page.mod_left", "save.page.mod_must_be_on",
+        "save.page.bag_mod_how", "save.page.bag_mod_saved",
         "about.from_cdumm"}
 
 

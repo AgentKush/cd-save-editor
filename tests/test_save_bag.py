@@ -1,11 +1,14 @@
 """How many slots the bag has: what may be chosen, what is written, what
-counts for new things and for rewards, and the mod that more than 240 need. On
+counts for new things and for rewards, and the mod for more than 240. On
 made-up saves, and on real ones with the game's own tables (skipped without
 ``CDSE_TEST_SAVES`` and ``CDSE_GAME_DIR``; see ``test_save_editor_real``).
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+import struct
 
 import pytest
 
@@ -62,9 +65,9 @@ def test_bigger_without_a_mod(make):  # noqa: F811
     doc = make()
     assert (doc.bag_size, doc.bag_most, doc.bag_note) == (50, 240, "")
     s = doc.bag_setting()
-    assert (s.value, s.original, s.lo, s.hi) == (50, 50, 50, 1000)
+    assert (s.value, s.original, s.lo, s.hi) == (50, 50, 50, 240)
     doc.set_bag_size(200)
-    assert doc.bag_change and doc.bag_next == 200 and not doc.bag_needs_mod
+    assert doc.bag_change and doc.bag_next == 200
     assert changes(doc) == ["Bag: 50 \u2192 200 slots"]
     assert doc.bag_setting().value == 200
     only_the_size(doc)
@@ -76,10 +79,13 @@ def test_bigger_without_a_mod(make):  # noqa: F811
     with pytest.raises(D.BadValue):
         done.set_bag_size(199)
     done.set_bag_size(240)
-    assert bag_of(body(S.save(done)[0])).int(FIELD) == 190
+    done = S.save(done)[0]
+    assert bag_of(body(done)).int(FIELD) == 190
+    with pytest.raises(S.SaveProblem, match="stops at 240"):
+        done.bag_setting()
 
 
-@pytest.mark.parametrize("n", [49, 0, -1, 1001, 1460])
+@pytest.mark.parametrize("n", [49, 0, -1, 241, 1000, 1460])
 def test_never_too_small_or_too_big(make, n):  # noqa: F811
     doc = make()
     with pytest.raises(D.BadValue):
@@ -87,49 +93,99 @@ def test_never_too_small_or_too_big(make, n):  # noqa: F811
     assert not doc.changes()
 
 
-def test_past_what_the_game_gives(make):  # noqa: F811
+#: what CDUMM's plugin gives the game with the mod
+ON = (810, 1000)
+
+
+def test_with_the_mod_on(make):  # noqa: F811
     doc = make()
-    doc.set_bag_size(500)
-    assert doc.bag_needs_mod
-    assert changes(doc) == [("Bag: 50 \u2192 500 slots (more than 240 needs a "
-                            "mod like Bigger bag)")]
-    # what Save Editor puts in only counts on what the game gives by itself
-    assert doc._bag_size() == 240
+    assert not doc.bag_mod and doc.bag_with_mod == 810
+    doc.set_bag_size(100)
+    assert doc.bag_with_mod == 860
+    cat_ = doc._catalog
+    cat_.served = ON
+    # an open save keeps what it was opened with
+    assert doc.bag_size == 50 and doc.twin().bag_next == 100
+    doc = S.open_save(doc.slot, cat_)
+    assert doc.bag_mod and (doc.bag_size, doc.bag_most) == (810, 1000)
+    assert doc._bag_size() == 810 and doc.fill().size == 810
+    assert doc.bag_with_mod == 810
+    s = doc.bag_setting()
+    assert (s.value, s.lo, s.hi) == (810, 810, 1000)
+    doc.set_bag_size(1000)
+    assert changes(doc) == ["Bag: 810 \u2192 1,000 slots"]
+    only_the_size(doc)
     done, _backup = S.save(doc)
-    assert bag_of(body(done)).int(FIELD) == 450
-    assert done.bag_size == 500 and done._bag_size() == 240
-    assert done.bag_needs_mod and not done.bag_change
-    done.set_bag_size(B.MOST)
-    done = S.save(done)[0]
+    # the save asks for no more than the game gives by itself
+    assert bag_of(body(done)).int(FIELD) == 190
     assert done.bag_size == 1000
-    with pytest.raises(S.SaveProblem, match="stops at 1,000"):
-        done.bag_setting()
+    cat_.served = None
+    assert S.open_save(done.slot, cat_).bag_size == 240
+
+
+def test_a_mod_that_only_raises_the_most(make):  # noqa: F811
+    doc = make()
+    doc._catalog.served = 50, 1000
+    doc = S.open_save(doc.slot, doc._catalog)
+    assert doc.bag_mod and (doc.bag_size, doc.bag_most) == (50, 240)
+
+
+def test_a_table_that_gives_no_more_is_no_mod(make):  # noqa: F811
+    doc = make()
+    doc._catalog.served = 60, 240
+    assert not S.open_save(doc.slot, doc._catalog).bag_mod
+
+
+def test_things_past_240_count_with_the_mod(make):  # noqa: F811
+    doc = make(counter_items=FAR)
+    doc._catalog.served = ON
+    doc = S.open_save(doc.slot, doc._catalog)
+    assert doc.bag_past == 1 and doc._bag_for_quests().first == 0
+    assert doc.bag_setting().lo == 810
+
+
+def test_a_save_that_asks_for_too_much(make):  # noqa: F811
+    """As an older mod made them: the game gives it 240."""
+    doc = make()
+    doc._more_slots = 201
+    assert doc.bag_size == doc._bag_size() == 240
+    with pytest.raises(S.SaveProblem, match="stops at 240"):
+        doc.bag_setting()
 
 
 def test_nothing_stands_past_the_end(make):  # noqa: F811
-    doc = make(counter_items=FAR)
-    assert doc.bag_past == 1
+    doc = make(counter_items=[Y.item(Y.GEM, 400, 1, 99)])
     s = doc.bag_setting()
-    assert (s.value, s.original, s.lo) == (300, 50, 300)
+    assert (s.value, s.original, s.lo) == (100, 50, 100)
     with pytest.raises(D.BadValue):
-        doc.set_bag_size(240)               # that thing would be past it
-    doc.set_bag_size(300)
+        doc.set_bag_size(99)                # that thing would be past it
+    doc.set_bag_size(100)
     doc.set_bag_size(50)                    # as it was is always right
     assert not doc.changes()
 
 
+def test_past_all_the_game_gives_only_the_most_is_left(make):  # noqa: F811
+    doc = make(counter_items=FAR)
+    assert doc.bag_past == 1
+    s = doc.bag_setting()
+    assert (s.value, s.original, s.lo, s.hi) == (240, 50, 240, 240)
+    doc.set_bag_size(240)
+    done, _backup = S.save(doc)
+    assert done.bag_size == 240 and done.bag_past == 1
+
+
 def test_a_move_doesnt_free_the_last_slot(make):  # noqa: F811
     doc = make(**with_chest(MASK), counter_items=[
-        *FULL[:-1], Y.item(Y.GEM, 400, 1, 299)])
-    far = doc.in_slot(299)
+        *FULL[:-1], Y.item(Y.GEM, 400, 1, 199)])
+    far = doc.in_slot(199)
     doc.move(far)
-    assert doc.bag_past == 0 and doc.bag_setting().lo == 300
+    assert doc.bag_past == 0 and doc.bag_setting().lo == 200
 
 
 def test_a_save_that_isnt_known(make, monkeypatch):  # noqa: F811
     doc = make()
     monkeypatch.setattr(I, "bag_room", lambda _c: None)
-    assert "doesn't know" in doc.bag_note and not doc.bag_needs_mod
+    assert "doesn't know" in doc.bag_note
     for do in (doc.bag_setting, lambda: doc.set_bag_size(60)):
         with pytest.raises(S.SaveProblem, match="doesn't know"):
             do()
@@ -172,9 +228,13 @@ def test_new_things_fit_in_the_bigger_bag(make):  # noqa: F811
 def test_never_past_what_the_game_gives(make):  # noqa: F811
     doc = make(counter_items=[Y.item(Y.GEM, 200 + i, 1, i)
                               for i in range(14, 240)])
-    doc.set_bag_size(600)
+    doc.set_bag_size(240)
     with pytest.raises(S.SaveProblem, match="first 240 slots"):
         doc.add(Y.AXE)
+    # with the mod there is room
+    doc._catalog.served = ON
+    doc = S.open_save(doc.slot, doc._catalog)
+    assert doc.slot_of(doc.add(Y.AXE)) == 240
 
 
 def test_discard_and_bring_back(make):  # noqa: F811
@@ -208,14 +268,12 @@ def test_rewards_fit_in_it(make):  # noqa: F811
 
 
 def test_rewards_know_that_only_the_first_slots_count(make):  # noqa: F811
-    """In a bag just made bigger nothing stands past slot 240 yet."""
+    """Something stands past the 240 slots, so the bag may once have had
+    more."""
     doc = make(counter_items=[Y.item(Y.GEM, 400 + i, 1, 14 + i)
-                              for i in range(226)])
+                              for i in range(226)] + [
+                                  Y.item(Y.GEM, 700, 1, 299)])
     doc.set_bag_size(240)
-    bag = doc._bag_for_quests()
-    assert (bag.room, bag.first) == (0, 0)
-    assert "Save Editor only counts" not in doc.journal.work.why_finish(Q.CAMP)
-    doc.set_bag_size(700)
     for d in (doc, S.save(doc)[0]):
         d.open_journal()
         bag = d._bag_for_quests()
@@ -250,7 +308,8 @@ def test_the_mod_stays_below_every_places_end():
     assert target["file"] == "inventory.pabgb"
     assert target["intents"] == [{
         "entry": "Character", "key": I.BAG, "op": "set",
-        "field": "_maxSlotCount", "new": 1000}]
+        "field": field, "new": new} for field, new in (
+            ("_defaultSlotCount", 810), ("_maxSlotCount", 1000))]
 
 
 def test_the_mod_is_saved_as_a_file(tmp_path):
@@ -260,15 +319,94 @@ def test_the_mod_is_saved_as_a_file(tmp_path):
 
 
 def test_a_folder_that_cant_be_written_to_says_so(tmp_path):
-    with pytest.raises(D.MakerError, match="stays as it was"):
+    with pytest.raises(D.MakerError, match="couldn't be written"):
         B.save_mod(tmp_path / "not there" / B.MOD_FILE)
 
 
 @needs_game
-def test_the_mod_names_a_field_the_game_has(cat):  # noqa: F811
-    """The number it changes, in the game's own table."""
-    assert cat.other_fields("inventory", I.BAG, ("_maxSlotCount",)) == \
-        {"_maxSlotCount": 240}
+def test_the_mod_goes_with_the_games_numbers(cat):  # noqa: F811
+    """The numbers it changes, in the game's own table and the DLC's."""
+    assert I.bag_room(cat) == (B._START, B._MOST) == (50, 240)
+    dlc = D._peek_table(cat.game_dir, "inventory", cat._roots, True)
+    if dlc is not None and dlc.has(I.BAG):
+        assert D._fields_of(dlc, I.BAG, I.ROOM_FIELDS) == dict(
+            zip(I.ROOM_FIELDS, (50, 240), strict=True))
+
+
+# ── whether a mod is on ────────────────────────────────────────────────
+
+EXE = b"the game"
+NAME = "gamedata/binarystaticinfo__/bin/{}.staticinfobody"
+
+
+def served(game, bodies: dict[str, bytes], *, size=8, sha="") -> None:
+    """What CDUMM leaves in the game's folder for its plugin."""
+    folder = game / "bin64"
+    files = folder / "cdumm" / "files"
+    lines = [f"cdumm-runtime-manifest\tv=1\texe_size={size}\tpaver=1"]
+    for stem, data in bodies.items():
+        path = files / NAME.format(stem)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        got = sha or hashlib.sha256(data).hexdigest()
+        lines.append("\t".join(
+            (NAME.format(stem), NAME.format(stem), str(len(data)), got)))
+    (folder / "CrimsonDesert.exe").write_bytes(EXE)
+    (folder / "CdummRuntime.asi").write_bytes(b"")
+    (folder / "cdumm" / "manifest.tsv").write_text("\n".join(lines) + "\n")
+
+
+def test_only_what_the_plugin_takes_counts(tmp_path):
+    assert D.served_tables(tmp_path, "inventory") == {}
+    both = {"inventory": b"a", "inventory.dlc_01": b"b"}
+    served(tmp_path, {**both, "iteminfo": b"c", "inventoryx": b"d"})
+    assert D.served_tables(tmp_path, "inventory") == both
+    served(tmp_path, both, size=9)              # for another game version
+    assert D.served_tables(tmp_path, "inventory") == {}
+    served(tmp_path, both, sha="0" * 64)        # a file that was changed
+    assert D.served_tables(tmp_path, "inventory") == {}
+    served(tmp_path, both)
+    (tmp_path / "bin64" / "CdummRuntime.asi").unlink()
+    assert D.served_tables(tmp_path, "inventory") == {}
+
+
+def test_nothing_outside_its_folder_is_read(tmp_path):
+    served(tmp_path, {"inventory": b"a"})
+    (tmp_path / "bin64" / "x.staticinfobody").write_bytes(b"a")
+    path = tmp_path / "bin64" / "cdumm" / "manifest.tsv"
+    name = NAME.format("inventory")
+    path.write_text(path.read_text().replace(
+        f"{name}\t{name}", f"{name}\t../../x.staticinfobody"))
+    assert D.served_tables(tmp_path, "inventory") == {}
+
+
+@needs_game
+def test_the_mod_is_seen_in_the_games_folder(cat, tmp_path, monkeypatch):  # noqa: F811
+    """With the game's own tables, changed as the mod does."""
+    bodies = {}
+    for dlc in (False, True):
+        table = D._peek_table(cat.game_dir, "inventory", cat._roots, dlc)
+        if table is None or not table.has(I.BAG):
+            continue
+        at, size = table.record(I.BAG).span
+        record, found = re.subn(
+            b"\x32\x00(.{4})\xf0\x00",
+            lambda m: struct.pack("<H4sH", 810, m[1], 1000),
+            table.body[at:at + size], flags=re.DOTALL)
+        assert found == 1
+        bodies["inventory.dlc_01" if dlc else "inventory"] = \
+            table.body[:at] + record + table.body[at + size:]
+    assert B.with_mods(cat) is None
+    seen = {}
+    monkeypatch.setattr(D, "served_tables", lambda _game, _stem: seen)
+    seen.update(bodies)
+    assert B.with_mods(cat) == (810, 1000)
+    if len(bodies) == 2:                    # the game goes by the DLC's
+        del seen["inventory.dlc_01"]
+        assert B.with_mods(cat) is None
+    seen.clear()
+    seen.update(dict.fromkeys(bodies, b"no table"))
+    assert B.with_mods(cat) is None
 
 
 # ── real saves ─────────────────────────────────────────────────────────
@@ -278,19 +416,18 @@ def test_the_mod_names_a_field_the_game_has(cat):  # noqa: F811
 def test_the_size_in_a_real_save(cat, slot):  # noqa: F811
     doc = S.open_save(slot, cat)
     assert doc.bag_most == 240 and not doc.bag_note
-    assert 50 <= doc.bag_size <= 1000
-    s, things = doc.bag_setting(), [it.key for it in doc.bag]
-    assert s.lo > max(doc.slot_of(it.id) for it in doc.bag)
-    for n in dict.fromkeys((max(s.lo, 240), 1000)):
-        doc = S.open_save(slot, cat)
-        if n == doc.bag_size:
-            continue
-        doc.set_bag_size(n)
-        only_the_size(doc)
-        done, _backup = S.save(doc)
-        assert bag_of(body(done)).int(FIELD) == n - 50
-        assert [it.key for it in done.bag] == things
-        assert done._bag_size() == min(n, 240)
+    assert 50 <= doc.bag_size <= 240
+    if doc.bag_size == 240:
+        with pytest.raises(S.SaveProblem, match="stops at 240"):
+            doc.bag_setting()
+        return
+    things = [it.key for it in doc.bag]
+    doc.set_bag_size(240)
+    only_the_size(doc)
+    done, _backup = S.save(doc)
+    assert bag_of(body(done)).int(FIELD) == 190
+    assert [it.key for it in done.bag] == things
+    assert done._bag_size() == 240
 
 
 def test_the_made_up_catalog_has_the_games_numbers():
