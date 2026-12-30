@@ -249,6 +249,10 @@ QPushButton[mm="pill"], QPushButton[mm="tab"],
 QPushButton[mm="pill"]:focus, QPushButton[mm="tab"]:focus {{
     background: transparent;
     border: none; border-bottom: 2px solid {t['line']}; padding: 0 16px; }}
+QPushButton[mm="pill"][closer="8"],
+QPushButton[mm="pill"][closer="8"]:focus {{ padding: 0 8px; }}
+QPushButton[mm="pill"][closer="13"],
+QPushButton[mm="pill"][closer="13"]:focus {{ padding: 0 3px; }}
 QPushButton[mm="pill"]:hover, QPushButton[mm="tab"]:hover {{
     background: {t['raised']}; }}
 QPushButton[mm="pill"]:checked, QPushButton[mm="tab"]:checked,

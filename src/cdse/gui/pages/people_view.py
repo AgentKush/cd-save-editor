@@ -214,8 +214,8 @@ class _Model(QAbstractListModel):
 class _Paint(QStyledItemDelegate):
     HIGH = 54
 
-    def __init__(self, view: PeopleView):
-        super().__init__(view)
+    def __init__(self, view: PeopleView, parent: QWidget):
+        super().__init__(parent)
         self.view = view
 
     def sizeHint(self, _option, _index) -> QSize:
@@ -280,7 +280,7 @@ class _List(QListView):
         super().__init__()
         self.rows = _Model(self)
         self.setModel(self.rows)
-        self.setItemDelegate(_Paint(view))
+        self.setItemDelegate(_Paint(view, self))
         self.setUniformItemSizes(True)
         self.setMouseTracking(True)
         self.setVerticalScrollMode(self.ScrollMode.ScrollPerPixel)

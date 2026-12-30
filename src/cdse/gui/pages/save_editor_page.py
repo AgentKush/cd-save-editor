@@ -51,12 +51,14 @@ from cdse.engine import dlc_gate
 from cdse.engine import game_data as D
 from cdse.engine import save_bag as B
 from cdse.engine import save_camp as C
+from cdse.engine import save_dyes as Y
 from cdse.engine import save_editor as S
 from cdse.engine import save_gear as G
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_look as K
 from cdse.engine import save_map as M
+from cdse.engine import save_mounts as H
 from cdse.engine import save_people as P
 from cdse.engine import save_place as L
 from cdse.engine import save_storage as R
@@ -69,6 +71,7 @@ from cdse.gui.look import parts
 from cdse.gui.pages.bag_dialog import BagDialog, bag_text
 from cdse.gui.pages.bulk_dialogs import CampDialog
 from cdse.gui.pages.change_line import ChangeLine, end_threads, rule
+from cdse.gui.pages.dye_dialog import DyeDialog
 from cdse.gui.pages.everything_view import (
     PLACE,
     EverythingView,
@@ -79,6 +82,7 @@ from cdse.gui.pages.everything_view import (
 from cdse.gui.pages.item_grid import GroupBar, Slot, SlotGrid
 from cdse.gui.pages.item_panel import ItemPanel
 from cdse.gui.pages.journal_view import JournalView
+from cdse.gui.pages.mounts_view import MountsView
 from cdse.gui.pages.people_view import PeopleView
 from cdse.gui.pages.skill_tree_view import SkillTreeView
 from cdse.gui.pages.slot_art import SlotArt
@@ -102,31 +106,43 @@ from cdse.platform import IS_LINUX, is_mac_game
 
 logger = logging.getLogger(__name__)
 
-MONEY, BAG, STORAGE, WORN, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING = (
-    "money", "bag", "storage", "worn", "skills", "map", "people", "journal",
-    "everything")
+MONEY, BAG, STORAGE, WORN, MOUNTS, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING = (
+    "money", "bag", "storage", "worn", "mounts", "skills", "map", "people",
+    "journal", "everything")
 SILVER, COPPER = "silver", "copper"
 #: the parts of a save, in the order of their buttons, and their names
 _KINDS = {MONEY: "save.page.kind_money", BAG: "save.page.kind_bag",
           STORAGE: "save.page.kind_storage",
-          WORN: "save.page.kind_worn", SKILLS: "save.page.kind_skills",
+          WORN: "save.page.kind_worn", MOUNTS: "save.page.kind_mounts",
+          SKILLS: "save.page.kind_skills",
           MAP: "save.page.kind_map", PEOPLE: "save.page.kind_people",
           JOURNAL: "save.page.kind_journal",
           EVERYTHING: "save.page.kind_everything"}
 #: the parts that things can be added to, and what the engine calls them
 _PLACES = {BAG: I.BAG, STORAGE: R.STORAGE}
 #: how those that read the game's files are called in a sentence
-_WAITED = {MAP: "save.page.waiting_map",
+_WAITED = {MOUNTS: "save.page.waiting_mounts",
+           MAP: "save.page.waiting_map",
            PEOPLE: "save.page.waiting_people",
            JOURNAL: "save.page.waiting_journal",
            EVERYTHING: "save.page.waiting_everything"}
 #: the parts with a view of their own
-_VIEWS = (SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING)
+_VIEWS = (MOUNTS, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING)
 #: the money's row; the bag's items have their place in the save, from 0,
 #: those of the storage theirs from this one, as do the special goods, the
-#: key items and what is worn, and added ones count down from -2
+#: key items and what is worn, and added ones count down from -2. What the
+#: mounts wear has a card with two numbers, and a row by where it is in
+#: _RIDDEN
 MONEY_ROW, STORE_ROW = -1, 1_000_000
 SPECIAL_ROW, KEY_ROW, WORN_ROW = 2_000_000, 3_000_000, 4_000_000
+RIDDEN_ROW = 5_000_000
+#: the names of the parts have at least as much room, where they need it
+_NARROW = 900
+#: how much less room there is at each side of a part's name in a narrow window,
+#: and whether it leaves out how many things there are; look/__init__.py and
+#: widgets.py have the same numbers
+_CLOSER = (0, False), (8, False), (13, True)
+_RIDDEN: list[str] = []
 #: from this width on the worn gear is beside the bag
 WIDE = 1150
 #: the list of changes is at least this high
@@ -344,11 +360,20 @@ class SaveEditorPage(QWidget):
         words.addWidget(self._doc_about)
         top.addLayout(words, 1)
         # a row of their own: there are too many for a narrow window
-        kinds = QHBoxLayout()
-        kinds.setContentsMargins(0, 0, 22, 8)
-        kinds.setSpacing(8)
+        self._kind_row = kinds = QWidget()
+        lines = QVBoxLayout(kinds)
+        lines.setContentsMargins(0, 0, 22, 8)
+        lines.setSpacing(4)
+        self._kind_lines = QHBoxLayout(), QHBoxLayout()
+        for line in self._kind_lines:
+            line.setSpacing(8)
+            line.addStretch(1)
+            lines.addLayout(line)
+        self._closer = 0
         self._kind_group = QButtonGroup(self)
         self._kind_buttons: dict[str, QPushButton] = {}
+        #: what each says, and that without how many things there are
+        self._kind_texts: dict[str, tuple[str, str]] = {}
         for kind, name in _KINDS.items():
             if kind == STORAGE:
                 continue                    # next to the bag, in the list
@@ -357,16 +382,20 @@ class SaveEditorPage(QWidget):
             b.clicked.connect(lambda _c=False, k=kind: self.show_kind(k))
             self._kind_group.addButton(b)
             self._kind_buttons[kind] = b
+            self._kind_texts[kind] = b.text(), b.text()
             if kind == WORN and self._wide:
                 b.hide()        # shown here, it would be a window of its own
             # this one is about all the others, so it stands above them
-            (top if kind == EVERYTHING else kinds).addWidget(b)
-        kinds.addStretch(1)
+            if kind == EVERYTHING:
+                top.addWidget(b)
+            else:
+                first = self._kind_lines[0]
+                first.insertWidget(first.count() - 1, b)
         self._doc_backups = button(tr("save.page.backups"), "plain", 32, 13)
         self._doc_backups.clicked.connect(self._backups_of_open)
         top.addWidget(self._doc_backups)
         col.addLayout(top)
-        col.addLayout(kinds)
+        col.addWidget(kinds)
         self._notice = QWidget()
         framed = QVBoxLayout(self._notice)
         framed.setContentsMargins(0, 0, 22, 10)
@@ -402,6 +431,12 @@ class SaveEditorPage(QWidget):
         self._map.said.connect(lambda text: self._say(text, "bad"))
         self._map.hide()
         middle.addWidget(self._map, 1)
+        self._mounts = MountsView(self._pictures)
+        self._mounts.changed.connect(self._after_edit)
+        self._mounts.said.connect(lambda text: self._say(text, "bad"))
+        self._mounts.told.connect(lambda text: self._say(text, "label"))
+        self._mounts.hide()
+        middle.addWidget(self._mounts, 1)
         self._people = PeopleView()
         self._people.changed.connect(self._after_edit)
         self._people.said.connect(lambda text: self._say(text, "bad"))
@@ -425,8 +460,8 @@ class SaveEditorPage(QWidget):
         self._everything.hide()
         middle.addWidget(self._everything, 1)
         #: they read the game's files one after the other
-        self._readers = {MAP: self._map, PEOPLE: self._people,
-                         JOURNAL: self._journal,
+        self._readers = {MOUNTS: self._mounts, MAP: self._map,
+                         PEOPLE: self._people, JOURNAL: self._journal,
                          EVERYTHING: self._everything}
         col.addLayout(middle, 1)
         return page
@@ -499,6 +534,8 @@ class SaveEditorPage(QWidget):
         self._move.clicked.connect(self.move_item)
         self._sockets = button(tr("save.page.sockets"), "plain", 34)
         self._sockets.clicked.connect(self.change_sockets)
+        self._dyes = button(tr("save.page.dyes"), "plain", 34)
+        self._dyes.clicked.connect(self.change_dyes)
         self._wear = button(tr("save.page.put_on"), "plain", 34)
         self._wear.clicked.connect(self.wear_item)
         self._remove = button(tr("save.page.remove"), "plain", 34)
@@ -507,7 +544,11 @@ class SaveEditorPage(QWidget):
         rows.setContentsMargins(22, 4, 22, 8)
         rows.setSpacing(6)
         rows.addWidget(self._move)
-        rows.addWidget(self._sockets)
+        looks = QHBoxLayout()
+        looks.setSpacing(8)
+        looks.addWidget(self._sockets)
+        looks.addWidget(self._dyes)
+        rows.addLayout(looks)
         both = QHBoxLayout()
         both.setSpacing(8)
         both.addWidget(self._wear)
@@ -515,7 +556,8 @@ class SaveEditorPage(QWidget):
         rows.addLayout(both)
         col.addLayout(rows)
         for w, then in ((self._move, self._sockets),
-                        (self._sockets, self._wear), (self._wear, self._remove)):
+                        (self._sockets, self._dyes), (self._dyes, self._wear),
+                        (self._wear, self._remove)):
             QWidget.setTabOrder(w, then)
         return details
 
@@ -660,6 +702,7 @@ class SaveEditorPage(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_wide()
+        self._fit_kinds()
         self._fit_tools()
         self._fit_changes()
 
@@ -680,6 +723,52 @@ class SaveEditorPage(QWidget):
             self._worn.setVisible(wide)
             if self._at[BAG] is not None:
                 self._forget_worn()
+
+    def _fit_kinds(self) -> None:
+        """Put the names of the parts closer to each other when they don't
+        fit in a line, then leave out how many things each has, and go on in
+        a second line when that isn't enough either."""
+        room = self.width() - 36 - 22
+        all_of = {kind: b for kind, b in self._kind_buttons.items()
+                  if kind != EVERYTHING}
+
+        def width(kind: str, few: bool, closer: int) -> int:
+            b, now = all_of[kind], self._kind_texts[kind]
+            text = b.fontMetrics().horizontalAdvance
+            return b.sizeHint().width() - text(b.text()) + text(now[few]) \
+                + 2 * (self._closer - closer)
+        # the window needn't get wider than its smallest for them
+        self._kind_row.setMinimumWidth(min(_NARROW, 22 + sum(
+            width(kind, False, 0) + 8 for kind, b in all_of.items()
+            if not b.isHidden())))
+        for closer, few in _CLOSER:
+            need = {kind: width(kind, few, closer) + 8
+                    for kind, b in all_of.items() if not b.isHidden()}
+            if sum(need.values()) - 8 <= room:
+                break
+        for kind, b in all_of.items():
+            b.setText(self._kind_texts[kind][few])
+            if closer != self._closer:
+                b.setProperty("closer", closer)
+                b.style().unpolish(b)
+                b.style().polish(b)
+                b.updateGeometry()
+        self._closer = closer
+        used, fit = -8, 0
+        for kind in all_of:
+            used += need.get(kind, 0)
+            if used > room:
+                break
+            fit += 1
+        first, second = self._kind_lines
+        if fit == first.count() - 1:
+            return
+        for b in all_of.values():
+            first.removeWidget(b)
+            second.removeWidget(b)
+        for n, b in enumerate(all_of.values()):
+            line = first if n < fit else second
+            line.insertWidget(line.count() - 1, b)
 
     def _fit_tools(self) -> None:
         room = self.width() - 36 - 22
@@ -1036,6 +1125,7 @@ class SaveEditorPage(QWidget):
                                 (self._side, kind in _PLACES),
                                 (self._worn, kind == WORN or
                                  kind == BAG and self._wide),
+                                (self._mounts, kind == MOUNTS),
                                 (self._skills, kind == SKILLS),
                                 (self._map, kind == MAP),
                                 (self._people, kind == PEOPLE),
@@ -1054,6 +1144,8 @@ class SaveEditorPage(QWidget):
             self._readers[kind].waits = self._reading[0] != kind
         if kind == SKILLS:
             self._skills.show_skills(self._doc.skills, self._catalog)
+        elif kind == MOUNTS:
+            self._mounts.show_mounts(self._doc, self._catalog)
         elif kind == MAP:
             self._map.show_map(self._doc, self._catalog)
         elif kind == PEOPLE:
@@ -1085,7 +1177,7 @@ class SaveEditorPage(QWidget):
                     line, count=f"{it.count:,}", level=it.refine), it.key,
                 tag=tr("save.page.tag_added") if it.added else
                 tr("save.page.tag_moved") if it.moved or not it.worn
-                and it.id.startswith("worn/") else
+                and it.id.startswith(S.ON_SOMEBODY) else
                 tr("save.page.tag_moves") if it.id in leaves else "",
                 count=it.count, refine=it.refine, look=shown,
                 said=", ".join(filter(None, (
@@ -1137,8 +1229,8 @@ class SaveEditorPage(QWidget):
             return set()
         rows = {_row(it.id) for it in (
             doc.bag if self._kind == BAG else doc.storage)
-            if it.changed or it.moved or it.id.startswith("worn/")
-            or it.id in doc.new_sockets}
+            if it.changed or it.moved or it.id.startswith(S.ON_SOMEBODY)
+            or it.id in doc.new_sockets | doc.new_dyes}
         if self._kind == BAG and doc.money is not None and doc.money.changed:
             rows.add(MONEY_ROW)
         return rows
@@ -1189,11 +1281,13 @@ class SaveEditorPage(QWidget):
         self._sockets.setVisible(
             it is not None and not self._no_items
             and self._doc.most_sockets(card) > 0)
+        self._dyes.setVisible(it is not None and not self._no_items
+                              and self._doc.dyeable(card))
         # what can't be put on because of how it is now says why when asked
         self._wear.setText(tr("save.page.take_off" if it is not None
                               and it.worn else "save.page.put_on"))
         self._wear.setVisible(it is not None and (
-            it.worn or (not it.stored or card.startswith("worn/"))
+            it.worn or (not it.stored or card.startswith(S.ON_SOMEBODY))
             and self._catalog is not None and self._is_gear(it.key)))
         # what is worn only has to come off: it is too easy to delete it
         # when only that was meant
@@ -1214,15 +1308,17 @@ class SaveEditorPage(QWidget):
             n = len(found)
             if kind == BAG and not looked:      # as many as fill its slots
                 n = sum(not SPECIAL_ROW <= e.key < WORN_ROW for e in found)
-            for of in (self._kind_buttons, self._place_buttons):
-                if kind in of:
-                    of[kind].setText(tr(
-                        "save.page.kind_with_number",
-                        part=tr(_KINDS[kind]), n=f"{n:,}"))
+            text = tr("save.page.kind_with_number", part=tr(_KINDS[kind]),
+                      n=f"{n:,}")
+            if kind in self._place_buttons:
+                self._place_buttons[kind].setText(text)
+            if kind in self._kind_buttons:
+                self._kind_texts[kind] = text, tr(_KINDS[kind])
         everywhere = lists.get(self._kind, [])
         rows = self._in_group(everywhere) if self._kind in _PLACES \
             else everywhere
         self._list.entries.show(rows, self._changed_rows())
+        self._fit_kinds()                   # how many there are is in them
         self._show_free()
         self._list.select(self._at[self._kind])
         if self._list.current_key() is None:
@@ -1339,7 +1435,7 @@ class SaveEditorPage(QWidget):
             if it is None:
                 return None
             title, key, note = it.title, it.key, it.note
-            own = card.startswith("worn/")
+            own = card.startswith(S.ON_SOMEBODY)
             if own or it.only_shown:        # in the language of now
                 note = tr("save.save.item_only_shown" if it.only_shown else
                           "save.save.item_worn" if it.worn else
@@ -1472,6 +1568,8 @@ class SaveEditorPage(QWidget):
             self._editor.refresh(m, {})
         if self._kind == SKILLS:
             self._skills.refresh()
+        elif self._kind == MOUNTS:
+            self._mounts.refresh()
         elif self._kind == MAP:
             self._map.refresh()
         elif self._kind == PEOPLE:
@@ -1649,6 +1747,43 @@ class SaveEditorPage(QWidget):
             if any(c.id == f"{card}|{S.SOCKETS}"
                    for c in self._doc.changes()):
                 self._say(tr("save.page.sockets_changed",
+                             item=self._doc.item(card).title))
+
+    def change_dyes(self) -> None:
+        """Ask how what is chosen is to be dyed."""
+        card = self._card()
+        if self._tasks or self._doc is None or not card:
+            return
+        self._editor.settle()
+        self._say(tr("save.page.dyes_reading"), "label")
+        self._working.show()
+        self._working.start()
+        catalog = self._catalog
+        self._run(lambda _t: Y.load_dyes(catalog),
+                  lambda task: self._offers_read(
+                      task, lambda: self._ask_dyes(card)))
+
+    def _ask_dyes(self, card: str) -> None:
+        if self._doc is None or self._tasks or self._closed \
+                or self._doc.item(card) is None:
+            return
+        if why := self._doc.why_not_dye(card):
+            self._say(why, "bad")
+            return
+        doc = self._doc
+        box = DyeDialog(doc, self._catalog, card, self.window())
+        try:
+            done = box.exec()
+        finally:
+            box.deleteLater()               # the window would keep it
+        if self._doc is not doc:
+            return
+        self._dyes.setFocus()
+        if done:
+            self._after_edit()
+            self._show_item()
+            if card in self._doc.new_dyes:
+                self._say(tr("save.page.dyes_changed",
                              item=self._doc.item(card).title))
 
     def mark_seen(self) -> None:
@@ -1983,6 +2118,10 @@ class SaveEditorPage(QWidget):
             self.show_kind(MAP)
             self._map.go_to(card)
             return
+        if card.startswith(H.CARD):
+            self.show_kind(MOUNTS)
+            self._mounts.go_to(card)
+            return
         if card.startswith(P.CARD):
             self.show_kind(PEOPLE)
             self._people.go_to(card)
@@ -2216,6 +2355,10 @@ def _changes(n: int) -> str:
 
 def _row(card: str) -> int:
     """The row of an item (``SavedItem.id``)."""
+    if card.startswith(H.RIDDEN):
+        if card not in _RIDDEN:
+            _RIDDEN.append(card)
+        return RIDDEN_ROW + _RIDDEN.index(card)
     kind, _, n = card.partition("/")
     return MONEY_ROW - int(n) if kind == "new" else int(n) + {
         "store": STORE_ROW, "special": SPECIAL_ROW, "key": KEY_ROW,
@@ -2230,7 +2373,8 @@ def _card_of(row: int) -> str:
         f"store/{row - STORE_ROW}" if row < SPECIAL_ROW else \
         f"special/{row - SPECIAL_ROW}" if row < KEY_ROW else \
         f"key/{row - KEY_ROW}" if row < WORN_ROW else \
-        f"worn/{row - WORN_ROW}"
+        f"worn/{row - WORN_ROW}" if row < RIDDEN_ROW else \
+        _RIDDEN[row - RIDDEN_ROW]
 
 
 def _keys(lists: dict[str, list[D.Entry]]) -> dict[str, list[int]]:

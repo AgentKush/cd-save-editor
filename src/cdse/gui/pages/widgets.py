@@ -138,6 +138,10 @@ QPushButton[mm="flat"] {{ background: transparent; }}
 QPushButton[mm="flat"]:hover {{ background: {hover}; }}
 QPushButton[mm="pill"] {{ border-radius: 16px; padding: 0 16px; }}
 QPushButton[mm="pill"]:focus {{ border-radius: 16px; padding: 0 15px; }}
+QPushButton[mm="pill"][closer="8"],
+QPushButton[mm="pill"][closer="8"]:focus {{ padding: 0 8px; }}
+QPushButton[mm="pill"][closer="13"],
+QPushButton[mm="pill"][closer="13"]:focus {{ padding: 0 3px; }}
 QPushButton[mm="pill"]:checked, QPushButton[mm="tab"]:checked {{
     background: {accent}; color: {on_accent}; border-color: {accent}; }}
 QPushButton[mm="pill"]:checked:hover, QPushButton[mm="tab"]:checked:hover {{
@@ -1500,7 +1504,40 @@ class RecordEditor(SmoothScrollArea):
 # ── picking an item ────────────────────────────────────────────────────
 
 
-class ItemPicker(MessageBoxBase):
+class Dialog(MessageBoxBase):
+    """A question over the page. It is no window of its own, so the keyboard
+    would stay on the page behind it, and Tab would go there."""
+
+    #: what has the keyboard first, if anything special
+    first: QWidget | None = None
+
+    def _stops(self) -> list[QWidget]:
+        """What Tab goes through, as it is read; the buttons come last."""
+        ends = [self.yesButton, self.cancelButton]
+
+        def place(w: QWidget) -> tuple[int, int]:
+            at = w.mapTo(self, w.rect().center())
+            return at.y(), -at.x() if is_rtl() else at.x()
+        of = [w for w in self.widget.findChildren(QWidget)
+              if w not in ends and w.focusProxy() is None]
+        return [w for w in (*sorted(of, key=place), *ends)
+                if w.focusPolicy() & Qt.FocusPolicy.TabFocus
+                and w.isEnabled() and w.isVisibleTo(self)]
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        of, at = self._stops(), self.first or self.focusWidget()
+        (at if at in of else of[0]).setFocus(Qt.FocusReason.TabFocusReason)
+
+    def focusNextPrevChild(self, on: bool) -> bool:
+        of, at = self._stops(), self.focusWidget()
+        i = of.index(at) + (1 if on else -1) if at in of else 0 if on else -1
+        of[i % len(of)].setFocus(Qt.FocusReason.TabFocusReason if on
+                                 else Qt.FocusReason.BacktabFocusReason)
+        return True
+
+
+class ItemPicker(Dialog):
     """Search over every item; ``item`` is the one that was picked.
     ``find`` gives the rows for a search, by default every item's."""
 
@@ -1535,7 +1572,7 @@ class ItemPicker(MessageBoxBase):
         self.cancelButton.setText(tr("main.cancel"))
         self.list.chosen.connect(lambda _k: self._say(""))
         self._find("")
-        self.search.setFocus()
+        self.first = self.search
 
     def _find(self, text: str) -> None:
         self.list.entries.show(self._rows(text), set())

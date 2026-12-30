@@ -455,7 +455,9 @@ class FakeCatalog:
 
     def item_fields(self, key, names, dlc=False):
         r = (self.records | self.more if dlc else self.records).get(key)
-        return None if r is None else {n: r[2][n] for n in names}
+        return None if r is None else {
+            n: r[2].get(n, 0) if n == "_isDyeable" else r[2][n]
+            for n in names}
 
     def entry(self, _kind, key):
         if key == DLC:

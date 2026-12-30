@@ -44,7 +44,7 @@ import struct
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -62,12 +62,14 @@ from cdse.engine import quest_finish as Q
 from cdse.engine import save_alerts as A
 from cdse.engine import save_bag as B
 from cdse.engine import save_camp as C
+from cdse.engine import save_dyes as Y
 from cdse.engine import save_file as F
 from cdse.engine import save_gear as G
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_look as K
 from cdse.engine import save_map as M
+from cdse.engine import save_mounts as H
 from cdse.engine import save_people as P
 from cdse.engine import save_place as L
 from cdse.engine import save_sockets as X
@@ -114,6 +116,8 @@ MONEY, COUNT, REFINE = "money", "count", "refine"
 #: the change of what is in the sockets of something: its value is what each
 #: open one has, 0 for nothing
 SOCKETS = "sockets"
+#: the change of how something is dyed: its value is the colour of each part
+DYES = "dyes"
 #: the changes that an item is new, and that it moves to the storage
 ADDED, MOVED = "added", "moved"
 REMOVED, PUT_ON, TAKEN_OFF = "removed", "put on", "taken off"
@@ -130,6 +134,8 @@ _CAMP = C.CARD, C.FULL
 #: the change that the character is put in the camp
 _GO = L.CARD, L.GO
 #: the change of the bag's size
+#: the cards of what the character and what the mounts wear
+ON_SOMEBODY = "worn/", H.RIDDEN
 _SIZE = B.CARD, B.SLOTS
 #: "everything was seen": no thing has the "!" of a new one any more
 SEEN = "seen"
@@ -428,6 +434,8 @@ class SavedItem:
     new: bool = False
     #: the abyss gear in each open socket, 0 for an empty one
     sockets: tuple[int, ...] = ()
+    #: the parts that are dyed, and how
+    dyes: tuple[tuple[int, Y.Colour], ...] = ()
     #: where it is worn, None for what isn't
     worn_at: int | None = None
     #: the InventoryKey of a thing that can't be changed here: a special good or
@@ -547,7 +555,8 @@ def _extras(x: F.Obj) -> dict[str, Any]:
     """What is drawn of an item besides its picture and numbers."""
     opened = x.int("_validSocketCount", 0)
     return {"new": bool(x.int("_isNewMark", 0)), "sockets": X.opened(x)
-            if opened and x.has("_socketSaveDataList") else ()}
+            if opened and x.has("_socketSaveDataList") else (),
+            "dyes": tuple(Y.of_item(x).items())}
 
 
 def _own(block: F.Obj) -> Iterator[F.Obj]:
@@ -730,8 +739,13 @@ class OpenSave:
         self.people: P.PeopleEdits | None = None
         #: The Journal, the same way, by :meth:`open_journal`.
         self.journal: N.JournalEdits | None = None
+        #: The horses and other mounts, the same way, by
+        #: :meth:`open_mounts`.
+        self.mounts: H.MountEdits | None = None
         #: what the character wears in the save
         self._worn = self._read_worn()
+        #: and what the mounts and the companions wear
+        self._ridden = self._read_ridden()
         #: The arrows that are ready to shoot: a stack in the bag of the
         #: save, or None.
         self._ammo = self._read_ammo()
@@ -772,6 +786,20 @@ class OpenSave:
                     if self.journal is not None else state)
         return self.people
 
+    def open_mounts(self, cancelled: Callable[[], bool] = lambda: False
+                    ) -> H.MountEdits | None:
+        """Read the horses and other mounts, as :meth:`open_map` does the
+        map."""
+        with _one_reader(cancelled):
+            book = H.load_mounts(self._catalog, cancelled)
+            if self.mounts is None and book is not None:
+                self.mounts = H.MountEdits(
+                    self._body, book, self._edits,
+                    self.dlc_access(*H.DLC_TABLES),
+                    self.dlc_access(*I.DLC_TABLES),
+                    lambda card: card in self._off or card in self._gone)
+        return self.mounts
+
     def open_names(self, cancelled: Callable[[], bool] = lambda: False
                    ) -> None:
         """Read what gives the names in the notifications of the Journal,
@@ -798,7 +826,8 @@ class OpenSave:
         out.bring_back(self.changes_now() if changes is None else changes)
         for mine, read in ((self.map, out.open_map),
                            (self.people, out.open_people),
-                           (self.journal, out.open_journal)):
+                           (self.journal, out.open_journal),
+                           (self.mounts, out.open_mounts)):
             if mine is not None:
                 read()
         if self.journal is not None and self.journal.work is not None \
@@ -850,6 +879,7 @@ class OpenSave:
         save has without them."""
         if was:
             got = self._bag_for_quests()
+            # the first six are what changes the bag itself
             if got is None or not any(self._had[0][:6]):
                 return got
             count = Counter(self._quest_items[0])
@@ -866,12 +896,15 @@ class OpenSave:
                 quest_room=self._quest_items[2],
                 movable=len(self._movable(True)), chest=self._chest_free(True))
         work = self.journal.work if self.journal is not None else None
+        # new mounts and their gear take numbers too
+        taken_by_mounts = self.mounts.new_numbers \
+            if self.mounts is not None else 0
         now = (tuple((k, v) for k, v in self._edits.items()
                      if k[0] in (MONEY, B.CARD) or k[0].startswith("bag/")),
                tuple(self._added.values()), tuple(self._stored.items()),
                tuple(self._gone), tuple(self._on), tuple(self._off.items()),
                work is not None and tuple(work.restarting),
-               self._edits.get(_CAMP))
+               self._edits.get(_CAMP), taken_by_mounts)
         if self._had is not None and self._had[0] == now:
             return self._had[1]
         room = self._bag_size()
@@ -900,7 +933,9 @@ class OpenSave:
             a.number for a in self._added.values()}, self._about.counter)
         why = self.cant_add()
         # that many are far more than all quests together need
-        left = 0 if why else sum(1 for _n in islice(numbers, 999))
+        left = 0 if why else max(0, sum(
+            1 for _n in islice(numbers, 999 + taken_by_mounts))
+            - taken_by_mounts)
         got = Q.Bag(count, slots, sum(n not in taken for n in range(room)),
                     quest_room, frozenset(fixed), left,
                     why or tr("save.save.quest_no_numbers"), why,
@@ -1057,7 +1092,7 @@ class OpenSave:
         the bag has no room for it."""
         if card in self._off:
             return self._off[card][2]
-        if card.startswith("worn/"):
+        if card.startswith(ON_SOMEBODY):
             return K.look(self._catalog, self._in_save(card).key).home
         return self._in_save(card).only_shown or (
             STORAGE if card.startswith("store/") else BAG)
@@ -1381,7 +1416,8 @@ class OpenSave:
     def _in_save(self, card: str) -> SavedItem | None:
         """Something as the save has it, None when there is no such thing."""
         return next((it for it in (*self._bag, *self._chest, *self._worn,
-                                   *self.special_was, *self.key_items_was)
+                                   *self._ridden, *self.special_was,
+                                   *self.key_items_was)
                      if it.id == card), None)
 
     def why_not_remove(self, card: str) -> str:
@@ -1393,7 +1429,7 @@ class OpenSave:
         if self._catalog is None:           # nobody knows what it is
             return tr("save.save.item_no_game_folder")
         # nothing worn is among them
-        return "" if card.startswith("worn/") \
+        return "" if card.startswith(ON_SOMEBODY) \
             else self._why_with_quests(card)
 
     def asks_first(self, card: str) -> bool:
@@ -1508,7 +1544,7 @@ class OpenSave:
             return ""
         it = self._in_save(card)
         if it is None or card in self._stored or card in self._gone \
-                or card.startswith(("store/", "worn/")):
+                or card.startswith(("store/", *ON_SOMEBODY)):
             return tr("save.save.not_there_now")
         if self._catalog is None:
             return tr("save.save.item_no_game_folder")
@@ -1556,7 +1592,9 @@ class OpenSave:
         """Why something worn can't be taken off, or ""."""
         if card in self._on:
             return ""
-        it = next((it for it in self.worn if it.id == card), None)
+        it = next((it for it in (*self.worn, *self._ridden)
+                   if it.id == card and card not in self._off
+                   and card not in self._gone), None)
         if it is None:
             return tr("save.save.not_there_now")
         if why := self._why_stays_on(it):
@@ -1601,7 +1639,7 @@ class OpenSave:
         if card in self._on:
             return True
         it = self._in_save(card)
-        return card.startswith("worn/") and it is not None \
+        return card.startswith(ON_SOMEBODY) and it is not None \
             and self._catalog is not None \
             and self._catalog.entry(ITEMS, it.key) is not None \
             and self._home(card) in (BAG, STORAGE, *_SHOWN) \
@@ -1666,8 +1704,82 @@ class OpenSave:
         slot = self._in_save(card).worn_at
         self._off.pop(card, None)           # its slot may be needed
         self._gone.pop(card, None)
+        if card.startswith(H.RIDDEN):
+            mount, slot = H.card_of(card)
+            self._edits.pop((mount, f"{H.GEAR}{slot}"), None)
+            return
         for other in [c for c, s in self._on.items() if s == slot]:
             self._unwear(other)
+
+    # -- the mounts' ----------------------------------------------------
+
+    def add_mount(self, key: int) -> str:
+        """Add a horse or another mount; gives its card. Raises
+        :class:`SaveProblem`."""
+        if why := self.mounts.why_not_add(key) or self._no_number():
+            raise SaveProblem(why)
+        return self.mounts.add(key)
+
+    def why_not_mount(self, card: str) -> str:
+        """Why a mount can't be changed, or ""."""
+        m = self.mounts.mount(card)
+        if m is None:
+            return tr("save.save.not_there_now")
+        return self.mounts.note or (
+            self.dlc_access(*H.DLC_TABLES).why if m.kind.dlc else "")
+
+    def set_mount_gear(self, card: str, slot: int, key: int) -> None:
+        """Have a mount wear a new piece, or the one again that it wears in
+        the save. That goes to the bag for a new one, or to the storage when
+        the bag has no room. Raises :class:`SaveProblem`."""
+        if why := self.why_not_mount(card):
+            raise SaveProblem(why)
+        name = f"{H.GEAR}{slot}"
+        old = f"{H.RIDDEN}{card.removeprefix(H.CARD)}/{slot}"
+        was = self._in_save(old)
+        if was is not None and was.key == key:
+            with self._all_or_nothing():
+                self._put_back_on(old)
+            return
+        if why := self.mounts.fits(card, slot).get(
+                key, tr("save.save.wear_no_slot")):
+            raise SaveProblem(why)
+        with self._all_or_nothing():
+            if (card, name) not in self._edits:
+                if why := self._no_number():
+                    raise SaveProblem(why)
+                if slot in self.mounts.mount(card).gear:
+                    if why := self.why_not_take_off(old):
+                        raise SaveProblem(why)
+                    to, place = self._slot_off(old)
+                    self._off[old] = to, f"{card}|{name}", place
+            self._edits[card, name] = key
+
+    def off_mount(self, card: str, slot: int) -> None:
+        """Take off what a mount wears there: a new piece is gone again, and
+        what the save has goes to the bag. Raises :class:`SaveProblem`."""
+        if (card, name := f"{H.GEAR}{slot}") in self._edits:
+            self.undo(f"{card}|{name}")
+            return
+        self.take_off(f"{H.RIDDEN}{card.removeprefix(H.CARD)}/{slot}")
+
+    def off_a_mount(self, card: str, slot: int) -> SavedItem | None:
+        """What the mount wears there in the save when it was taken off and
+        nothing is worn instead."""
+        old = f"{H.RIDDEN}{card.removeprefix(H.CARD)}/{slot}"
+        if (old in self._off or old in self._gone) \
+                and (card, f"{H.GEAR}{slot}") not in self._edits:
+            return self._in_save(old)
+        return None
+
+    def _undo_mount(self, card: str, name: str) -> None:
+        with self._all_or_nothing():
+            for k in [k for k in self._edits if k[0] == card
+                      and name in (k[1], H.NEW)]:
+                del self._edits[k]
+            for c in [c for c, (_n, instead, _to) in self._off.items()
+                      if instead == f"{card}|{name}"]:
+                del self._off[c]
 
     @contextmanager
     def _all_or_nothing(self) -> Iterator[None]:
@@ -1906,6 +2018,15 @@ class OpenSave:
             worn_at=x.int("_slotNo", 0), **_extras(x))
             for i, (x, _at) in enumerate(held))
 
+    def _read_ridden(self) -> tuple[SavedItem, ...]:
+        got = H.ridden(self._body)
+        self._held_at |= {card: at for card, at, _x in got}
+        return tuple(SavedItem(
+            card, x.int("_itemKey"), self._title(x), x.int("_stackCount", 1),
+            x.int("_enchantLevel", 0), worn=True,
+            note=tr("save.save.item_worn"), worn_at=x.int("_slotNo"),
+            **_extras(x)) for card, _at, x in got)
+
     def _read_ammo(self) -> str | None:
         """The card of the stack in the bag that the slot of the arrows
         shows, or None. The save mostly names only a slot of the bag, and
@@ -2005,7 +2126,7 @@ class OpenSave:
 
     def _off_in(self, place: int) -> list[SavedItem]:
         """What is taken off and goes to this inventory."""
-        return [self._edited(it) for it in self._worn
+        return [self._edited(it) for it in (*self._worn, *self._ridden)
                 if it.id in self._off and self._home(it.id) == place]
 
     @property
@@ -2155,6 +2276,8 @@ class OpenSave:
     def _edited(self, it: SavedItem) -> SavedItem:
         if (held := self._edits.get((it.id, SOCKETS))) is not None:
             it = replace(it, sockets=held)
+        if (dyes := self._edits.get((it.id, DYES))) is not None:
+            it = replace(it, dyes=dyes)
         mine = {s.name: v for s in it.settings
                 if (v := self._edits.get((it.id, s.name))) is not None}
         if it.id in self._stored:
@@ -2267,6 +2390,10 @@ class OpenSave:
                 if text := self.map.change_text(card):
                     out.append(Change(f"{card}|{name}", text, card))
                 continue
+            if card.startswith(H.CARD):
+                out.append(Change(f"{card}|{name}", self.mounts.change_text(
+                    card, name), card))
+                continue
             if card.startswith(P.CARD):
                 if got := self.people.change(card, name):
                     out.append(Change(f"{got[0]}|{name}", got[1], got[0]))
@@ -2296,6 +2423,13 @@ class OpenSave:
                 if card not in self._gone:
                     out.append(self._sockets_change(
                         card, self._in_save(card).sockets, value))
+                continue
+            if name == DYES:
+                if card not in self._gone:
+                    out.append(Change(f"{card}|{DYES}", tr(
+                        "save.save.change_dyes" if value else
+                        "save.save.change_dyes_off",
+                        item=self.item(card).title), card))
                 continue
             s = self._setting(card, name)
             if card == MONEY:
@@ -2562,7 +2696,8 @@ class OpenSave:
         mine = {a.number for a in self._added.values()}
         got = next(islice(
             I.free_numbers(self._numbers | mine, self._about.counter),
-            self.journal.new_items() if self.journal else 0, None), None)
+            (self.journal.new_items() if self.journal else 0)
+            + (self.mounts.new_numbers if self.mounts else 0), None), None)
         if got is None:
             raise SaveProblem(tr("save.save.add_no_numbers"))
         return got
@@ -2601,6 +2736,64 @@ class OpenSave:
             place)
         self._slots[card] = self._added[card].slot
         return card
+
+    # -- dyes -----------------------------------------------------------
+
+    def dyeable(self, card: str) -> bool:
+        """Whether something is of a kind that can be dyed."""
+        it = self.item(card)
+        return it is not None and not it.only_shown \
+            and self._catalog is not None and Y.dyeable(self._catalog, it.key)
+
+    def why_not_dye(self, card: str) -> str:
+        """Why something can't be dyed, or "". Reads the game's dyes, which
+        takes a moment the first time."""
+        it = self.item(card)
+        if it is None:
+            return tr("save.save.not_there_now")
+        none = tr("save.save.dyes_none", item=it.title)
+        if not self.dyeable(card):
+            return none
+        if card in self._added:
+            return tr("save.save.dyes_new", item=it.title)
+        if not Y.knows(self._body.types):
+            return tr("save.save.dyes_save_unknown")
+        if I.needs_dlc(self._catalog, it.key) and not (
+                dlc := self.dlc_access(*I.DLC_TABLES)).open:
+            return dlc.why
+        if self._one_of_two(card):
+            return tr("save.save.item_twin")
+        if self._no_of(card) in self._numbers_in_quick:
+            return tr("save.save.item_in_quick_slot")
+        if (book := Y.load_dyes(self._catalog)) is None:
+            return tr("save.save.dyes_not_read")
+        x = _thing(self._body, self._at.get(card) or self._held_at[card])
+        return "" if book.parts(it.key) and Y.stored(x) else none
+
+    @property
+    def new_dyes(self) -> set[str]:
+        """The cards of what the save has in other colours."""
+        return {card for card, name in self._edits
+                if name == DYES and card not in self._gone}
+
+    def set_dyes(self, card: str, dyes: Mapping[int, Y.Colour]) -> None:
+        """Have the parts of something in these colours, and the others in
+        their own. Raises :class:`SaveProblem`."""
+        if why := self.why_not_dye(card):
+            raise SaveProblem(why)
+        it, was = self.item(card), self._in_save(card).dyes
+        book, now = Y.load_dyes(self._catalog), tuple(sorted(dyes.items()))
+        parts = book.parts(it.key)
+        for part, (key, colour) in now:
+            # what somebody dyed in the game can always stay
+            if (part, (key, colour)) not in was and (
+                    part not in parts and part not in dict(was) or (dye := book.dye(key)) is None
+                    or colour not in dye.colours):
+                raise SaveProblem(tr("save.save.dyes_none", item=it.title))
+        if now == was:
+            self._edits.pop((card, DYES), None)
+        else:
+            self._edits[card, DYES] = now
 
     # -- sockets --------------------------------------------------------
 
@@ -2818,7 +3011,7 @@ class OpenSave:
         elif name == REMOVED:
             if card in self._gone:
                 with self._all_or_nothing():
-                    if card.startswith("worn/"):
+                    if card.startswith(ON_SOMEBODY):
                         self._put_back_on(card)
                         return
                     if why := self._why_not_again(card):
@@ -2846,6 +3039,8 @@ class OpenSave:
                 self._have_in_sockets(card, self._in_save(card).sockets)
         elif card.startswith(M.CARD):
             self.map.set(card, False)
+        elif card.startswith(H.CARD):
+            self._undo_mount(card, name)
         elif card.startswith(P.CARD):
             self.people.undo(card)
         elif card.startswith(N.CARD):
@@ -3001,7 +3196,7 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
           for c, (slot, _i, to) in doc._off.items()))]
     gone = {x.path for x in leaving}        # these go as a whole
     for (card, name), value in edits.items():
-        if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD)) \
+        if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD)) \
                 or card in (C.CARD, L.CARD, B.CARD, SEEN):
             continue
         if name == SOCKETS:
@@ -3013,6 +3208,14 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
                 if (o := I.offers(doc._catalog).items.get(k))}
             wanted |= {(*path, *inside, *at): (old, new)
                        for at, old, new in X.put(x, value, wear)
+                       if path not in gone}
+            continue
+        if name == DYES:
+            path = doc._at.get(card) or doc._held_at[card]
+            x = _thing(body, path)
+            inside = () if x is _part_at(body, path) else ("_item",)
+            wanted |= {(*path, *inside, *at): (old, new)
+                       for at, old, new in Y.put(body.types, x, dict(value))
                        if path not in gone}
             continue
         block, bags, nth, items, i = doc._at[card]
@@ -3039,6 +3242,9 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
     if added or leaving:
         wanted |= _put_things(
             doc, body, added, leaving, _ALL_SEEN in edits)
+    if doc.mounts is not None:
+        doc.mounts.write(body, edits, wanted, counter=doc._about.counter,
+                         when=doc._about.when)
     if (slots := edits.get(_SIZE)) is not None:
         block, bags, nth, _ = doc._path
         x, at = body.blocks[block].list(bags)[nth], "_varyExpandSlotCount"
@@ -3205,6 +3411,10 @@ def _as_asked(doc: OpenSave, done: OpenSave, wanted: dict[tuple, tuple],
     for part in filter(None, (doc.map, doc.people, doc.journal)):
         if not part.came_out(done._body, edits):
             return False
+    if doc.mounts is not None and (done.mounts is None or
+                                   not doc.mounts.came_out(done.mounts,
+                                                           edits)):
+        return False
     return doc.skills is None or bool(doc.skills.note) \
         or doc.skills.came_out(done._body, edits, learned)
 
@@ -3225,7 +3435,7 @@ def save(doc: OpenSave) -> tuple[OpenSave, Backup]:
         raise SaveProblem(why)
     if why := next(filter(None, map(
             doc._why_with_quests, (*(
-                c for c in doc._gone if not c.startswith("worn/")),
+                c for c in doc._gone if not c.startswith(ON_SOMEBODY)),
                 *doc._on, *doc._off))), ""):
         raise SaveProblem(why)
     if doc.journal is None and doc._quests_wait():
@@ -3253,6 +3463,11 @@ def save(doc: OpenSave) -> tuple[OpenSave, Backup]:
     if doc.people is not None and doc.people.uses_dlc() \
             and not (dlc := doc.dlc_access(*PT.DLC_TABLES)).open:
         raise SaveProblem(tr("save.save.save_people_uses_dlc", why=dlc.why))
+    if doc.mounts is not None and (
+            doc.mounts.uses_dlc() and (why := doc.dlc_access(
+                *H.DLC_TABLES).why) or doc.mounts.uses_dlc_gear() and (
+            why := doc.dlc_access(*I.DLC_TABLES).why)):
+        raise SaveProblem(tr("save.save.save_mounts_use_dlc", why=why))
     if doc.journal is not None and doc.journal.uses_dlc() \
             and not (dlc := doc.dlc_access(*J.DLC_TABLES)).open:
         raise SaveProblem(tr("save.save.save_journal_uses_dlc", why=dlc.why))
@@ -3271,6 +3486,8 @@ def save(doc: OpenSave) -> tuple[OpenSave, Backup]:
             done.open_people()
         if doc.journal is not None:
             done.open_journal()
+        if doc.mounts is not None:
+            done.open_mounts()
         if not _as_asked(doc, done, wanted, edits):
             logger.error("save editor: the new save has other differences")
             raise SaveProblem(tr("save.save.write_not_as_asked"))

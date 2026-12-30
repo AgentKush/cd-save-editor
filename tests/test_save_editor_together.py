@@ -197,7 +197,7 @@ def test_the_page_has_both(made):
         wait(lambda: not p._tasks)
         open_first(p)
         assert [b.text() for b in p._kind_buttons.values()] == [
-            "Money", "Bag (14)", "Worn gear (0)", "Skills", "Map",
+            "Money", "Bag (14)", "Worn gear (0)", "Mounts", "Skills", "Map",
             "People", "Journal", "Complete everything"]
         bread = p._doc.add(Y.BREAD, 7)
         p._go_to(bread)

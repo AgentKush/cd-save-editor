@@ -69,14 +69,14 @@ ENGINE = ("dlc_gate", "item_origins", "journal_tables", "knowledge_rule",
           "quest_work", "save_alerts", "save_bag", "save_camp", "save_editor",
           "save_everything", "save_file", "save_gear", "save_items",
           "save_journal", "save_knowledge", "save_look", "save_map",
-          "save_people", "save_place",
+          "save_mounts", "save_people", "save_place",
           "save_quests", "save_storage", "save_supplies", "skill_tree")
 PAGES = ("alert_view", "bag_dialog", "bulk_dialogs", "everything_view",
          "item_grid", "item_panel",
-         "journal_board", "journal_view", "people_canvas", "people_view",
+         "journal_board", "journal_view", "mounts_view", "people_canvas", "people_view",
          "quest_dialogs", "quest_line_key", "quest_tree_view", "quest_view",
          "save_editor_page", "skill_tree_view", "slot_art",
-         "socket_dialog", "world_map_canvas", "world_map_view",
+         "dye_dialog", "socket_dialog", "world_map_canvas", "world_map_view",
          "worn_view")
 FILES = (*(f"engine/{n}.py" for n in ENGINE),
          *(f"gui/pages/{n}.py" for n in PAGES))

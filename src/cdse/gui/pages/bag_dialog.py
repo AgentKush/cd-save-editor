@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
-from qfluentwidgets import MessageBoxBase, SubtitleLabel
+from qfluentwidgets import SubtitleLabel
 
 from cdse.engine import game_data as D
 from cdse.engine import save_bag as B
@@ -19,6 +19,7 @@ from cdse.engine.save_editor import OpenSave, SaveProblem
 from cdse.engine.save_items import in_a_row
 from cdse.gui.pages.quest_dialogs import UNTRIED
 from cdse.gui.pages.widgets import (
+    Dialog,
     NumberField,
     button,
     label,
@@ -59,7 +60,7 @@ def bag_text(doc: OpenSave) -> str:
         if more else text
 
 
-class BagDialog(MessageBoxBase):
+class BagDialog(Dialog):
     """``slots`` is what was chosen once it is accepted. ``save_mod`` asks
     where the mod is to go and gives the file, or None when there is none;
     what it raises is shown. ``no_mod`` is why no mod can help here, or ""."""
@@ -105,6 +106,7 @@ class BagDialog(MessageBoxBase):
                               n=f"{self._setting.hi:,}"), "plain", 32, 13)
         self.most.clicked.connect(self._max)
         self.field.row.addWidget(self.most)     # in line with the number
+        self.first = self.field.edit
         self.viewLayout.addWidget(self.field)
         self._about = label("", "label", 13, wrap=True)
         self.viewLayout.addWidget(self._about)

@@ -1,0 +1,744 @@
+"""The player's horses and other mounts in a save: their levels, what they wear,
+and new ones.
+
+Qt-free; ``save_editor`` does the rest, and moves what a mount no longer wears
+to the bag.
+
+WHAT IS KNOWN (game 2.07.03)
+----------------------------
+A mount is a companion, one ``MercenarySaveData`` in
+``MercenaryClanSaveData._mercenaryDataList``, which is in the order of
+``_mercenaryNo``. That number comes from the same counter as the items' own.
+
+Its character's record has one entry for each level. In the save ``_level``
+counts from 1 and is left out for the first; ``_exp`` is what it has towards
+the next one and is left out when there is none. The health is the level's
+plus what the gear gives, and ``_currentHp`` is left out on many that are
+well, but never 0: it is only written where there is one.
+
+The gear is a list of items as they are in the bag, without the object around
+them that the character's own has. What fits says the row of ``equipslotinfo``
+that the character names: kinds of gear and their slot. Gear that is made for
+some builds only names those.
+
+A new one that was never called has only the fields of :func:`_new`, whatever
+gave it. The first of its kind is also the one that is called, and Kliff's.
+"""
+from __future__ import annotations
+
+import logging
+import struct
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from cdse.engine import save_file as F
+from cdse.engine import save_items as I
+from cdse.engine.dlc_gate import DlcAccess
+from cdse.engine.game_data import (
+    Catalog,
+    LoadCancelled,
+    MakerError,
+    go_on,
+    stoppable,
+)
+from cdse.engine.people_tables import _bare
+from cdse.engine.skill_tree import _Rows, game_texts
+from cdse.i18n import tr
+
+__all__ = ["CARD", "DLC_TABLES", "GEAR", "LEVEL", "NEW", "RIDDEN",
+           "SOLD", "Book", "Kind", "Mount", "MountEdits", "Piece",
+           "card_of", "load_mounts", "ridden"]
+
+logger = logging.getLogger(__name__)
+
+#: the changes to them: this and the mount's number, or NEW_CARD and the key
+CARD = "mounts/"
+_NEW_CARD = "mounts/new/"
+#: what a change is about: the level, that it is new, or GEAR and the slot
+LEVEL, NEW, GEAR = "level", "new", "gear/"
+#: the cards of what the mounts of the save wear: this, the mount's number
+#: and the slot
+RIDDEN = "ridden/"
+
+BLOCK, LIST = "MercenaryClanSaveData", "_mercenaryDataList"
+#: the kinds of companions that are ridden or driven, by what they are called
+KINDS = {78: "horse", 81: "special", 66: "wagon", 85: "ship", 79: "dragon",
+         80: "machine", 82: "machine", 65: "special"}
+#: the tables that the mounts of the DLC are in
+DLC_TABLES = ("characterinfo",)
+#: StatusInfoKey of the health
+_HEALTH = 1000000
+_KLIFF = 1
+
+#: The horses that the stables of the base game sell, which each has only by
+#: the name of its breed.
+SOLD = (31357, 31364, 31370, 31373, 32340, 32501, 32502, 32503, 32504, 32505,
+        32516, 32518, 32531, 32532, 32533, 32534, 32535, 32546, 32549, 32591,
+        32592, 32593, 32607, 1000390)
+#: The others that can be added: the game gives each of them for a job of the
+#: camp's or a sigil. Those of a quest that asks for them, that somebody
+#: starts with, that a pet grows into or that come with gear of their own are
+#: left out.
+_GIVEN = (1003917, 1003918, 1003919, 1003915, 1003912,
+          1002041, 1002042, 1002043, 1001108, 1000288, 1000715)
+
+_FIELDS = ("_characterName", "_mercenaryInfo", "_equipInfo",
+           "_characterLevelDataList", "_characterTribeAndGenderString",
+           "_uiPortraitPath", "_isUnique")
+_GEAR_FIELDS = ("_equipTypeInfo", "_prefabDataList", "_enchantDataList",
+                "_occupiedEquipSlotDataList")
+
+
+# ── the game's tables ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A mount as the game's tables have it."""
+
+    key: int
+    name: str
+    #: its MercenaryInfoKey
+    kind: int
+    #: for each level the experience to the next one and the health
+    levels: tuple[tuple[int, int], ...]
+    #: slot -> the kinds of gear that go in it
+    slots: dict[int, tuple[int, ...]]
+    build: int
+    #: the game's name for its picture
+    picture: str = ""
+    dlc: bool = False
+
+
+@dataclass(frozen=True)
+class Piece:
+    """Gear for mounts."""
+
+    key: int
+    kind: int
+    #: the builds it is made for, empty for all
+    builds: frozenset[int]
+    health: int
+    #: it takes no other slot
+    single: bool
+
+
+class Book:
+    """What the game's tables say of the mounts. Each is read when it is
+    asked for the first time."""
+
+    def __init__(self, catalog: Catalog):
+        self.catalog = catalog
+        self._chars = _Rows(catalog, "characterinfo")
+        self._slots = _Rows(catalog, "equipslotinfo")
+        self._limits = _Rows(catalog, "mercenaryinfo")
+        self._names = game_texts(catalog, "character.paloc")[
+            "character.paloc"]
+        if catalog._strings is None:
+            catalog._strings = catalog._read_strings()
+        self._kinds: dict[int, Kind | None] = {}
+        self._pieces: dict[int, Piece | None] = {}
+        #: the gear that can be put on some mount, by its kind
+        self.gear: dict[int, list[Piece]] = {}
+
+    def kind(self, key: int) -> Kind | None:
+        """A character that can be ridden or driven, None for any other."""
+        if key not in self._kinds:
+            self._kinds[key] = self._read(key)
+        return self._kinds[key]
+
+    def knows(self, key: int) -> bool:
+        """Whether the tables have this character, whatever it is. Those of a
+        DLC that isn't installed are missing."""
+        return self._chars.get(key, ("_mercenaryInfo",)) is not None
+
+    def _read(self, key: int) -> Kind | None:
+        r = self._chars.get(key, _FIELDS)
+        if r is None or (kind := _bare(r["_mercenaryInfo"])) not in KINDS:
+            return None
+        rows = _bare(r["_characterLevelDataList"])
+        rows = rows["v"] if isinstance(rows, dict) else rows
+        levels = []
+        for i, row in enumerate(rows):
+            number, need = struct.unpack_from("<2I", _packed(row["m0"]))
+            if number != i + 1:
+                raise ValueError(f"the levels of {key} are out of order")
+            health, = struct.unpack_from("<q", _packed(row["m4"][0]))
+            levels.append((need, health))
+        said = _bare(r["_characterName"]) or {}
+        slots = self._slots.get(_bare(r["_equipInfo"]) or 0, ("_list",))
+        return Kind(
+            key, " ".join(self._names.get(said.get("index", 0), "").split()),
+            kind, tuple(levels),
+            {x["m0"]["m2"]: tuple(x["m0"]["m0"])
+             for x in _bare(slots["_list"])} if slots else {},
+            _bare(r["_characterTribeAndGenderString"]),
+            self.catalog._strings.get(_bare(r["_uiPortraitPath"]), ""),
+            dlc=not self._chars.base.has(key))
+
+    def limit(self, kind: int) -> int:
+        """How many of a kind the game lets the player have."""
+        r = self._limits.get(kind, ("_defaultLimitHireCount",))
+        return _bare(r["_defaultLimitHireCount"]) if r else 0
+
+    def piece(self, key: int) -> Piece | None:
+        """An item as gear, None when it isn't in the game's list."""
+        if key not in self._pieces:
+            try:
+                r = self.catalog.item_fields(
+                    key, _GEAR_FIELDS,
+                    dlc=I.comes_with_dlc(self.catalog, key))
+            except MakerError as e:
+                logger.info("save mounts: gear %d not read: %s", key, e)
+                r = None
+            self._pieces[key] = r and Piece(
+                key, r["_equipTypeInfo"],
+                frozenset(b for p in r["_prefabDataList"]
+                          for b in p.get("m4") or ()),
+                _health(r), not r["_occupiedEquipSlotDataList"].get("flag"))
+        return self._pieces[key]
+
+    def read_gear(self) -> None:
+        """Find the gear among what can be added. It takes a moment."""
+        wanted = {k for x in self._kinds.values() if x is not None
+                  for kinds in x.slots.values() for k in kinds}
+        if wanted <= self.gear.keys():
+            return
+        found: dict[int, list[Piece]] = {k: [] for k in wanted}
+        for key, offer in I.offers(self.catalog).items.items():
+            if offer.stack == 1:
+                go_on()
+                p = self.piece(key)
+                if p is not None and p.kind in found and p.single:
+                    found[p.kind].append(p)
+        self.gear = found
+
+    def fits(self, kind: Kind, slot: int) -> list[Piece]:
+        """The gear that can be added and goes in this slot."""
+        return [p for k in kind.slots.get(slot, ()) for p in
+                self.gear.get(k, ()) if not p.builds
+                or kind.build in p.builds]
+
+
+def _packed(x: Any) -> bytes:
+    """A row of numbers of the same size, however the table gives it."""
+    return x if isinstance(x, bytes) else struct.pack(f"<{len(x)}I", *x)
+
+
+def _health(r: dict) -> int:
+    """What a piece of gear that wasn't refined gives to the health."""
+    rows = r["_enchantDataList"]
+    rows = rows.get("value") if isinstance(rows, dict) else rows
+    if not rows:
+        return 0
+    return sum(struct.unpack_from("<q", x, 4)[0]
+               for x in rows[0]["m0"]["m1"]["m0"]
+               if struct.unpack_from("<I", x)[0] == _HEALTH)
+
+
+def load_mounts(catalog: Catalog | None,
+                cancelled: Callable[[], bool] = lambda: False
+                ) -> Book | None:
+    """The mounts of the catalog's game; None when there is no game or its
+    files don't hold them the way it is known. Raises
+    :class:`LoadCancelled` soon after ``cancelled`` says so."""
+    if catalog is None:
+        return None
+    try:
+        return catalog._mounts_book
+    except AttributeError:
+        pass
+    book = None
+    try:
+        with stoppable(cancelled):
+            book = Book(catalog)
+            for key in (*SOLD, *_GIVEN):
+                go_on()
+                book.kind(key)
+            book.read_gear()
+    except LoadCancelled:
+        raise
+    except Exception as e:  # noqa: BLE001 - the rest of a save still works
+        logger.warning("save mounts: not read: %s: %s", type(e).__name__, e)
+        book = None
+    catalog._mounts_book = book
+    return book
+
+
+# ── the save ───────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Mount:
+    """A mount with the changes."""
+
+    card: str
+    kind: Kind
+    title: str
+    level: int
+    #: what it has towards the next level
+    exp: int
+    #: how much health it has at most
+    health: int
+    #: slot -> the item it wears there
+    gear: dict[int, int]
+    new: bool = False
+    #: the one of its kind that comes when it is called
+    main: bool = False
+    changed: bool = False
+    #: slot -> what is new there
+    put_on: frozenset[int] = frozenset()
+
+    @property
+    def kind_name(self) -> str:
+        return KINDS[self.kind.kind]
+
+
+@dataclass
+class _Owned:
+    at: tuple
+    kind: Kind
+    level: int
+    exp: int
+    name: str
+    main: bool
+    #: slot -> the item
+    gear: dict[int, int] = field(default_factory=dict)
+
+
+def ridden(body: F.Body) -> list[tuple[str, tuple, F.Obj]]:
+    """What the companions wear: a card for it, its place in the body and the
+    item. Whose number or slot can't be told apart is left out."""
+    out = []
+    for nth, b in enumerate(body.blocks):
+        if b.type.name != BLOCK or LIST not in b.type.index:
+            continue
+        for i, m in enumerate(b.list(LIST)):
+            if m.type.name != "MercenarySaveData":
+                continue
+            out += [(f"{RIDDEN}{m.int('_mercenaryNo')}/{x.int('_slotNo')}",
+                     (nth, LIST, i, "_equipItemList", j), x)
+                    for j, x in enumerate(m.list("_equipItemList"))
+                    if x.type.name == "ItemSaveData"
+                    and x.int("_slotNo") is not None]
+    count = Counter(card for card, _at, _x in out)
+    return [x for x in out if count[x[0]] == 1]
+
+
+def card_of(piece: str) -> tuple[str, int]:
+    """The mount that a piece's card (:func:`ridden`) is of, and the slot."""
+    number, _, slot = piece.removeprefix(RIDDEN).partition("/")
+    return f"{CARD}{number}", int(slot)
+
+
+class MountEdits:
+    """The mounts of a save, and the changes to them, which are in
+    ``edits``. ``off`` says whether a piece of theirs, by its card, is taken
+    off."""
+
+    def __init__(self, body: F.Body, book: Book,
+                 edits: dict[tuple[str, str], int], dlc: DlcAccess,
+                 gear_dlc: DlcAccess, off: Callable[[str], bool]):
+        self.book, self._edits, self._off = book, edits, off
+        self._dlc, self._gear_dlc = dlc, gear_dlc
+        self._body = body
+        self._owned: dict[str, _Owned] = {}
+        #: how many the save has that can't be shown: the DLC's when it isn't
+        #: installed, or not stored in the known way
+        self.unknown = 0
+        #: those: the kind and character, None when not known, and whether it
+        #: is the main one
+        self._others: list[tuple[int | None, int | None, bool]] = []
+        #: why nothing can be added, or ""
+        self.note = ""
+        blocks = [(n, b) for n, b in enumerate(body.blocks)
+                  if b.type.name == BLOCK and LIST in b.type.index]
+        if len(blocks) != 1 or not _writes(body) or _now(body) is None:
+            self.note = tr("save.mounts.save_unknown")
+            return
+        nth, clan = blocks[0]
+        numbers = [m.int("_mercenaryNo") for m in clan.list(LIST)]
+        if None in numbers or numbers != sorted(set(numbers)):
+            self.note = tr("save.mounts.save_unknown")
+        for i, m in enumerate(clan.list(LIST)):
+            self._read(nth, i, m, numbers.count(m.int("_mercenaryNo")))
+        book.read_gear()
+
+    def _read(self, nth: int, i: int, m: F.Obj, same: int) -> None:
+        key = m.int("_characterKey")
+        kind = self.book.kind(key) if key is not None else None
+        level = m.raw("_levelData")
+        if kind is None and key is not None and self.book.knows(key):
+            return                          # people and pets are here too
+        if kind is None or same != 1 or not isinstance(level, F.Obj) \
+                or not kind.levels:
+            self.unknown += 1
+            self._others.append((kind and kind.kind, key,
+                                 bool(m.int("_isMainMercenary", 0))))
+            return
+        now = level.int("_level", 1)
+        name = m.raw("_mercenaryName")
+        self._owned[f"{CARD}{m.int('_mercenaryNo')}"] = _Owned(
+            (nth, LIST, i), kind, now, level.int("_exp", 0),
+            name.decode("utf-8", "replace") if name else "",
+            bool(m.int("_isMainMercenary", 0)),
+            {x.int("_slotNo"): x.int("_itemKey")
+             for x in m.list("_equipItemList")
+             if x.type.name == "ItemSaveData"
+             and x.int("_slotNo") is not None})
+
+    # -- what there is --------------------------------------------------
+
+    def mounts(self) -> list[Mount]:
+        """The player's, with the changes, the new ones last."""
+        return [self.mount(card) for card in (*self._owned, *self._new())]
+
+    def _new(self, edits: Mapping | None = None) -> list[str]:
+        return [card for card, name in (
+            self._edits if edits is None else edits) if name == NEW
+            and card.startswith(CARD)]
+
+    def mount(self, card: str) -> Mount | None:
+        """One of them with the changes, None when there is none."""
+        return self._mount(card, self._edits)
+
+    def _mount(self, card: str, edits: Mapping[tuple[str, str], int]
+               ) -> Mount | None:
+        o = self._owned.get(card)
+        new = o is None and (card, NEW) in edits
+        if o is None and not new:
+            return None
+        kind = o.kind if o else self.book.kind(int(card.rpartition("/")[2]))
+        level = edits.get((card, LEVEL), o.level if o else 1)
+        gear, put_on = self._gear(card, edits)
+        same = o is not None and level == o.level
+        health = self._health(kind, level, gear)
+        title = self.title(kind)
+        if o and o.name:
+            title = f"{o.name} ({title})"
+        return Mount(
+            card, kind, title, level,
+            o.exp if same else self._exp(o, level) if o else 0, health,
+            gear, new, o.main if o else self._first(card, edits),
+            new or not same or bool(put_on) or gear.keys() != (
+                o.gear.keys() if o else set()), frozenset(put_on))
+
+    def _health(self, kind: Kind, level: int, gear: Mapping[int, int]
+                ) -> int:
+        """How much it has at most."""
+        return (kind.levels[min(level, len(kind.levels)) - 1][1] + sum(
+            p.health for k in gear.values()
+            if (p := self.book.piece(k)))) // 1000
+
+    @staticmethod
+    def _exp(o: _Owned, level: int) -> int:
+        """What it keeps of its experience at another level: less than the
+        next one takes, and nothing at the highest."""
+        need = o.kind.levels[level - 1][0]
+        return 0 if level == len(o.kind.levels) else max(
+            0, min(o.exp, need - 1))
+
+    def _gear(self, card: str, edits: Mapping[tuple[str, str], int]
+              ) -> tuple[dict[int, int], set[int]]:
+        """What it wears with the changes, and the slots with a new piece."""
+        o = self._owned.get(card)
+        number = card.removeprefix(CARD)
+        gear = {s: k for s, k in (o.gear if o else {}).items()
+                if not self._off(f"{RIDDEN}{number}/{s}")}
+        new = {int(name.removeprefix(GEAR)): key
+               for (c, name), key in edits.items()
+               if c == card and name.startswith(GEAR)}
+        return dict(sorted((gear | new).items())), set(new)
+
+    def title(self, kind: Kind) -> str:
+        """Its name. The horses of one breed look different and have the same
+        name, so those that can be added are numbered."""
+        name = kind.name or tr("save.mounts.no_name", n=kind.key)
+        same = [k for k in SOLD if (x := self.book.kind(k))
+                and x.name == kind.name] if kind.key in SOLD else []
+        return tr("save.mounts.numbered", name=name,
+                  n=same.index(kind.key) + 1) if len(same) > 1 else name
+
+    def fits(self, card: str, slot: int) -> dict[int, str]:
+        """The gear for this slot: "" when it can be put on, else why not."""
+        got = self.book.fits(self.mount(card).kind, slot)
+        known = I.offers(self.book.catalog).items
+        return {p.key: self._gear_dlc.why if known[p.key].dlc else ""
+                for p in got}
+
+    # -- new ones -------------------------------------------------------
+
+    def offers(self) -> dict[int, str]:
+        """The mounts that can be added: "" when it can be, else why not."""
+        out = {}
+        have = {o.kind.key for o in self._owned.values()} | {
+            int(c.rpartition("/")[2]) for c in self._new()} | {
+            key for _kind, key, _main in self._others}
+        count = Counter([m.kind.kind for m in self.mounts()] + [
+            kind for kind, _key, _main in self._others])
+        for key in (*SOLD, *_GIVEN):
+            kind = self.book.kind(key)
+            if kind is None or kind.dlc:
+                continue
+            limit = self.book.limit(kind.kind)
+            out[key] = self.note or (
+                tr("save.mounts.have_it") if key in have else
+                tr("save.mounts.too_many", most=limit)
+                if count[kind.kind] >= limit else "")
+        return out
+
+    def why_not_add(self, key: int) -> str:
+        return self.offers().get(key, tr("save.mounts.not_offered"))
+
+    def new_card(self, key: int) -> str:
+        return f"{_NEW_CARD}{key}"
+
+    def _first(self, card: str, edits: Mapping[tuple[str, str], int]
+               ) -> bool:
+        """Whether a new one is the only one of its kind: the game calls
+        that one then."""
+        def kind(c: str) -> int:
+            return self.book.kind(int(c.rpartition("/")[2])).kind
+        mine = kind(card)
+        return not any(o.kind.kind == mine for o in self._owned.values()) \
+            and not any(k == mine or k is None and main
+                        for k, _key, main in self._others) \
+            and next(c for c in self._new(edits) if kind(c) == mine) == card
+
+    # -- changing -------------------------------------------------------
+
+    def add(self, key: int) -> str:
+        """Add a mount; gives its card. ``why_not_add`` says why not."""
+        card = self.new_card(key)
+        self._edits[card, NEW] = 1
+        return card
+
+    def set_level(self, card: str, level: int) -> None:
+        """``level`` is one that it can have."""
+        m = self.mount(card)
+        if not 1 <= level <= len(m.kind.levels):
+            raise ValueError("no such level")
+        if level == (self._owned[card].level if not m.new else 1):
+            self._edits.pop((card, LEVEL), None)
+        else:
+            self._edits[card, LEVEL] = level
+
+    def low(self, why_not: Callable[[str], str]) -> list[Mount]:
+        """The mounts below their highest level that may be changed;
+        ``why_not`` says for a card why it may not."""
+        return [m for m in self.mounts() if m.level < len(m.kind.levels)
+                and not why_not(m.card)]
+
+    def all_levels(self, why_not: Callable[[str], str] = lambda _c: ""
+                   ) -> int:
+        """Give them all their highest level; says how many it changed."""
+        low = self.low(why_not)
+        for m in low:
+            self.set_level(m.card, len(m.kind.levels))
+        return len(low)
+
+    def change_text(self, card: str, name: str) -> str:
+        """A change as a sentence."""
+        m = self.mount(card)
+        if name == NEW:
+            return tr("save.mounts.change_added", mount=m.title)
+        if name == LEVEL:
+            was = self._owned[card].level if not m.new else 1
+            return tr("save.mounts.change_level", mount=m.title, before=was,
+                      after=m.level)
+        return tr("save.mounts.change_gear", mount=m.title,
+                  item=self.book.catalog.item_title(self._edits[card, name]))
+
+    def uses_dlc(self) -> bool:
+        """Whether a change is on a mount of the DLC's."""
+        return any(c.startswith(CARD) and (m := self.mount(c)) is not None
+                   and m.kind.dlc for c, _name in self._edits)
+
+    def uses_dlc_gear(self) -> bool:
+        """Whether something new that a mount wears is the DLC's."""
+        return any(c.startswith(CARD) and name.startswith(GEAR)
+                   and I.needs_dlc(self.book.catalog, key)
+                   for (c, name), key in self._edits.items())
+
+    @property
+    def new_numbers(self) -> int:
+        """How many numbers the changes take when the save is written."""
+        return sum(c.startswith(CARD) and (name == NEW
+                                           or name.startswith(GEAR))
+                   for c, name in self._edits)
+
+    # -- writing --------------------------------------------------------
+
+    def write(self, body: F.Body, edits: Mapping[tuple[str, str], int],
+              wanted: dict[tuple, tuple], *, counter: int, when: int
+              ) -> None:
+        """Put the changes in ``body``, which has lost what was taken off,
+        and the differences they make in ``wanted``."""
+        numbers = I.free_numbers(I.used_numbers(body), counter)
+        changed = {c for c, _name in edits}
+        for card, o in self._owned.items():
+            if card in changed or self._gear(card, edits)[0] != o.gear:
+                self._write_owned(body, card, edits, numbers, when, wanted)
+        made = {}
+        for card in self._new(edits):
+            x = self._make(body, card, edits, next(numbers))
+            self._put_on(body, x, card, edits, numbers, when)
+            made[id(x)] = x
+        if not made:
+            return
+        nth, clan = next((i, b.list(LIST)) for i, b in enumerate(body.blocks)
+                         if b.type.name == BLOCK)
+        # the game keeps them in the order they came
+        clan += made.values()
+        clan.sort(key=lambda m: m.int("_mercenaryNo"))
+        wanted |= {(nth, LIST, i, F.NEW): (None, x)
+                   for i, x in enumerate(clan) if id(x) in made}
+
+    def _write_owned(self, body: F.Body, card: str,
+                     edits: Mapping[tuple[str, str], int],
+                     numbers: Iterator[int], when: int,
+                     wanted: dict[tuple, tuple]) -> None:
+        at = self._owned[card].at
+        m, was = (b.blocks[at[0]].list(LIST)[at[2]] for b in (
+            body, self._body))
+
+        def put(x: F.Obj, name: str, value: int | None, path: tuple) -> None:
+            old = x.raw(name)
+            new = None if value is None else x.bytes_for(name, value)
+            x.values[x.type.index[name]] = new
+            if new != old:
+                wanted[(*path, name)] = old, new
+        if (level := edits.get((card, LEVEL))) is not None:
+            for name, value in (
+                    ("_level", level if level > 1 else None),
+                    ("_exp", self._exp(self._owned[card], level) or None)):
+                put(m.raw("_levelData"), name, value, (*at, "_levelData"))
+        name = "_equipItemList"
+        had, path = was.raw(name), (*at, name)
+        fresh = {id(x) for x in self._put_on(
+            body, m, card, edits, numbers, when)}
+        has = m.raw(name)
+        if had is None:
+            if has is not None:
+                wanted[path] = None, has
+        elif had.items and not has.items:
+            # no mount in a save has a list with nothing in it
+            for k in [k for k in wanted if k[:len(path)] == path]:
+                del wanted[k]
+            m.values[m.type.index[name]] = None
+            wanted[path] = had, None
+        else:
+            wanted |= {(*path, i, F.NEW): (None, x)
+                       for i, x in enumerate(has.items) if id(x) in fresh}
+        o, new = self._owned[card], self._mount(card, edits).health
+        old = self._health(o.kind, o.level, o.gear)
+        if m.has("_currentHp") and new != old:
+            # as much is missing as before
+            hp = m.int("_currentHp")
+            put(m, "_currentHp",
+                max(1, min(hp + new - old, max(new, hp))), at)
+
+    def _put_on(self, body: F.Body, m: F.Obj, card: str,
+                edits: Mapping[tuple[str, str], int], numbers: Iterator[int],
+                when: int) -> list[F.Obj]:
+        """Give a mount its new gear, in the order of the slots."""
+        known = I.offers(self.book.catalog).items
+        fresh = []
+        for slot in sorted(self._gear(card, edits)[1]):
+            offer = known[edits[card, f"{GEAR}{slot}"]]
+            x = I.new_item(body.types, offer, number=next(numbers), slot=slot,
+                           count=1, level=offer.level, when=when)
+            x.values[x.type.index["_isNewMark"]] = None
+            if m.raw("_equipItemList") is None:
+                m.values[m.type.index["_equipItemList"]] = F.ObjList([])
+            items = m.raw("_equipItemList").items
+            if any(y.int("_slotNo") == slot for y in items):
+                raise F.UnknownSave("a mount wears something there")
+            items.append(x)
+            items.sort(key=lambda y: y.int("_slotNo", 0))
+            fresh.append(x)
+        return fresh
+
+    def _make(self, body: F.Body, card: str,
+              edits: Mapping[tuple[str, str], int], number: int) -> F.Obj:
+        """A mount as the game writes one that was never called."""
+        of = {t.name: t for t in body.types}
+
+        def empty(name: str) -> F.Obj:
+            return F.Obj(of[name], [None] * len(of[name].fields))
+        level = empty(_LEVELS)
+        for name in _DAILY:
+            if name in level.type.index:
+                level.values[level.type.index[name]] = empty(_COUNTS)
+        got = edits.get((card, LEVEL), 1)
+        if got > 1:
+            level.values[level.type.index["_level"]] = level.bytes_for(
+                "_level", got)
+        x, now = empty(_MOUNT), _now(body)
+        first = self._first(card, edits)
+        for name, value in {
+                "_characterKey": int(card.rpartition("/")[2]),
+                "_mercenaryNo": number,
+                "_ownedCharacterKey": _KLIFF if first else None,
+                "_lastPaidTime": now, "_lastBreedingTime": now,
+                "_isMainMercenary": 1 if first else None,
+                "_isInitialize": 1}.items():
+            if value is not None:
+                x.values[x.type.index[name]] = x.bytes_for(name, value)
+        x.values[x.type.index["_levelData"]] = level
+        return x
+
+    def came_out(self, done: MountEdits,
+                 edits: Mapping[tuple[str, str], int]) -> bool:
+        """Whether the written save, read again, has these mounts."""
+        def told(m: Mount) -> tuple:
+            return m.kind.key, m.level, m.exp, m.health, m.main, m.gear
+        mine = [told(self._mount(c, edits)) for c in (
+            *self._owned, *self._new(edits))]
+        have = [told(m) for m in done.mounts()]
+        return all(have.count(x) == mine.count(x) for x in (*mine, *have))
+
+
+_MOUNT, _LEVELS, _COUNTS = (
+    "MercenarySaveData", "ExperienceLevelSaveData", "FriendlyDailyCountSaveData")
+#: what the level of a new one has that is empty
+_DAILY = ("_gimmickEventDailyCountData", "_actionFrameEventDailyCountData",
+          "_talkEventDailyCountData", "_shareKnowledgeRewardDailyCountData",
+          "_presentDailyCountData")
+#: field -> its type, kind and size, as this module writes it
+_WRITTEN = {
+    _MOUNT: {
+        "_characterKey": ("CharacterKey", 0, 4),
+        "_mercenaryNo": ("MercenaryNo", 0, 8),
+        "_ownedCharacterKey": ("CharacterKey", 0, 4),
+        "_levelData": ("ReflectObject", 4, 8),
+        "_lastPaidTime": ("uint64", 0, 8),
+        "_lastBreedingTime": ("uint64", 0, 8),
+        "_isMainMercenary": ("bool", 0, 1),
+        "_isInitialize": ("bool", 0, 1),
+        "_equipItemList": ("ReflectObject", 6, 0),
+        "_currentHp": ("TStat", 0, 8)},
+    _LEVELS: {"_level": ("TLevel", 0, 4), "_exp": ("TExperience", 0, 8),
+              _DAILY[0]: ("ReflectObject", 4, 8)},
+    _COUNTS: {}}
+
+
+def _writes(body: F.Body) -> bool:
+    """Whether the save stores mounts in the known way."""
+    has = {t.name: {f.name: (f.type, f.kind, f.size) for f in t.fields}
+           for t in body.types}
+    return I.knows(body.types) and all(
+        name in has and all(has[name].get(f) == want
+                            for f, want in fields.items())
+        for name, fields in _WRITTEN.items())
+
+
+def _now(body: F.Body) -> int | None:
+    """The game's own clock when the save was made, None when it can't be
+    told."""
+    got = [x.int("_fieldTimeRaw") for b in body.blocks
+           if b.type.name == "TransformSaveData" for x in b.walk()
+           if "_fieldTimeRaw" in x.type.index]
+    return got[0] if len(got) == 1 else None

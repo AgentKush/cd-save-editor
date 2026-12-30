@@ -16,6 +16,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtWidgets import QApplication
+
+from cdse import i18n
 from cdse.engine import dlc_gate
 from cdse.engine import game_data as D
 from cdse.engine import journal_tables as J
@@ -428,7 +431,7 @@ def show(p, kind: str) -> None:
 def test_the_parts_are_in_one_row_that_fits(page):
     p = page()
     assert [b.text().split(" (")[0] for b in p._kind_buttons.values()] == [
-        "Money", "Bag", "Worn gear", "Skills", "Map", "People", "Journal",
+        "Money", "Bag", "Worn gear", "Mounts", "Skills", "Map", "People", "Journal",
         "Complete everything"]
     row = list(p._kind_buttons.values())[:-1]   # the last is above them
     places = [b.mapTo(p, b.rect().topLeft()) for b in row]
@@ -492,6 +495,32 @@ def test_the_window_stays_as_low_as_it_is(page, monkeypatch, kind, n, saved):
     assert p._changes.height() >= min(24, 20 * n)
     p.resize(1000, 1000)
     wait(lambda: p._changes.height() >= min(150, 24 * n))
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_the_names_of_the_parts_fit_a_narrow_window(page, lang):
+    """They come closer to each other first, then go on in a second line."""
+    i18n.load(lang)
+    try:
+        p = page(alerts=ALERTS)
+        names = [b for k, b in p._kind_buttons.items() if k != "everything"]
+        first, second = p._kind_lines
+        for wide in (1000, 1900, 1000):
+            p.resize(wide, 700)
+            for _ in range(20):
+                QApplication.processEvents()
+            assert p.width() == wide
+            shown = [b for b in names if not b.isHidden()]
+            assert [b.text() for b in shown
+                    if b.width() < b.sizeHint().width()] == []
+            assert p._closer == (0 if wide > 1000 else
+                                 8 if lang == "en" else 13)
+            assert (second.count() > 1) == (wide == 1000 and lang == "de")
+            order = [x.itemAt(i).widget() for x in (first, second)
+                     for i in range(x.count() - 1)]
+            assert order == names
+    finally:
+        i18n.load("en")
 
 
 def slow_map(monkeypatch) -> threading.Event:

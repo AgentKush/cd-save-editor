@@ -22,6 +22,7 @@ from cdse.gui import look
 from cdse.gui.look import tokens as T
 
 _FILES = ("skill_tree_view", "people_view", "people_canvas", "quest_view",
+          "mounts_view",
           "quest_tree_view", "quest_line_key", "journal_view",
           "journal_board", "world_map_view", "world_map_canvas")
 MODULES = {f"cdse.gui.pages.{name}" for name in _FILES}

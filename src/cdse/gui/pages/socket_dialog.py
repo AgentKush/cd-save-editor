@@ -13,13 +13,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import MessageBoxBase, SubtitleLabel
+from qfluentwidgets import SubtitleLabel
 
 from cdse.engine import game_data as D
 from cdse.engine import save_sockets as X
 from cdse.engine.save_editor import OpenSave, SaveProblem
 from cdse.engine.save_items import in_a_row
 from cdse.gui.pages.widgets import (
+    Dialog,
     ItemPicker,
     PictureBox,
     Pictures,
@@ -92,7 +93,7 @@ class _Row(QFrame):
             add(tr("save.page.socket_put"), dialog.pick)
 
 
-class SocketDialog(MessageBoxBase):
+class SocketDialog(Dialog):
     """``held`` is what is in each open socket. Accepting it puts that in the
     save's changes; why that can't be is shown."""
 
@@ -129,6 +130,7 @@ class SocketDialog(MessageBoxBase):
         self.yesButton.setText(tr("save.page.sockets_use"))
         self.cancelButton.setText(tr("main.cancel"))
         self._show()
+        self.first = self.rows[0].buttons[0]
 
     def _show(self, focus: int | None = None) -> None:
         for row in self.rows:
