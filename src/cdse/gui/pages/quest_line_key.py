@@ -17,28 +17,27 @@ from PySide6.QtWidgets import (
 
 from cdse import settings
 from cdse.gui.pages.quest_tree_view import (
-    HOT,
     MAP_ROOM,
     MET,
     OPEN,
     line_pen,
     paint_tip,
 )
-from cdse.gui.pages.skill_tree_view import _SMOOTH
+from cdse.gui.pages.skill_tree_view import _SMOOTH, TEXT
 from cdse.i18n import tr
 
 __all__ = ["LineKey"]
 
 _SETTING, _SHOWN, _FOLDED = "quest_line_key", "shown", "folded"
 _GAP, _WIDE = 12, 330
-#: a line's colour, whether it is a whole one, its tip, and the key of what
+#: a line's colour (the chosen quest's has that of the text), whether it is a whole one, its tip, and the key of what
 #: it means
 _LINES = (
     (MET, True, True, "save.journalui.line_whole"),
     (MET, False, True, "save.journalui.line_steps"),
     (MET, True, False, "save.journalui.line_met"),
     (OPEN, True, False, "save.journalui.line_open"),
-    (HOT, True, False, "save.journalui.line_chosen"),
+    ("", True, False, "save.journalui.line_chosen"),
 )
 
 
@@ -47,11 +46,12 @@ class _Line(QWidget):
 
     def __init__(self, colour: str, whole: bool, tip: bool):
         super().__init__()
-        self._how = QColor(colour), whole, tip
+        self._how = colour, whole, tip
         self.setFixedSize(44, 16)
 
     def paintEvent(self, _event) -> None:
-        colour, whole, tip = self._how
+        named, whole, tip = self._how
+        colour = QColor(named or TEXT)
         p = QPainter(self)
         p.setRenderHints(_SMOOTH)
         if self.layoutDirection() == Qt.LayoutDirection.RightToLeft:
@@ -59,8 +59,7 @@ class _Line(QWidget):
             p.scale(-1, 1)
         y = self.height() / 2
         end = QPointF(self.width() - 2, y)
-        p.setPen(line_pen(colour, 2.4 if colour == QColor(HOT) else 1.8,
-                          whole))
+        p.setPen(line_pen(colour, 1.8 if named else 2.4, whole))
         p.drawLine(QPointF(1, y), end - QPointF(8 if tip else 0, 0))
         if tip:
             p.translate(end)

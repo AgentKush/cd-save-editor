@@ -318,7 +318,8 @@ def test_the_parts_leave_the_classic_look_alone(qapp):
 _VIEWS = _START + """
 from cdse.gui.look import tokens as T, views
 from cdse.gui.pages import (journal_view, people_canvas, people_view,
-                             quest_tree_view, quest_view, skill_tree_view,
+                             quest_line_key, quest_tree_view, quest_view,
+                             skill_tree_view,
                              world_map_view)
 files = journal_view, people_view, quest_view, skill_tree_view, world_map_view
 setThemeColor("#2878D0")                          # as Save Editor starts
@@ -328,6 +329,7 @@ dark = T.Palette(True).c
 for f in files:                                   # dark in both themes
     assert (f.GOLD, f.TEXT) == (dark["gold"], dark["text"]), f.__name__
 assert quest_tree_view._COLOURS[quest_tree_view.NOW] == dark["gold"]
+assert quest_line_key.TEXT == quest_tree_view.TEXT == dark["text"]
 assert skill_tree_view.PICKED == "#ffb305"        # the game's own
 
 class SkillTreeView(QWidget):

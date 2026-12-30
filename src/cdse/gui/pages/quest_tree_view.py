@@ -58,9 +58,8 @@ from cdse.gui.pages.skill_tree_view import (
 from cdse.gui.pages.world_map_view import GREEN
 from cdse.i18n import tr
 
-__all__ = ["COLUMN", "ENDS", "HOT", "MAP_ROOM", "MET", "OPEN", "ROW",
-           "STARTS_ANEW", "Node", "QuestTree", "line_pen", "paint_sign",
-           "paint_tip"]
+__all__ = ["COLUMN", "ENDS", "MAP_ROOM", "MET", "OPEN", "ROW", "STARTS_ANEW",
+           "Node", "QuestTree", "line_pen", "paint_sign", "paint_tip"]
 
 #: a card, and the room it takes with the space around it
 _W, _H = 240, 86
@@ -81,8 +80,8 @@ _CENTRE = Qt.AlignmentFlag.AlignHCenter
 _MAP_GAP, _MAP = 12, 170
 #: at the most this much at the left is the small map's
 MAP_ROOM = _MAP + 2 * _MAP_GAP
-#: a line is the chosen quest's, or what it starts from is done, or isn't
-HOT, MET, OPEN = TEXT, "#a98a5c", "#5f5e60"
+#: a line that starts from what is done, or isn't
+MET, OPEN = "#a98a5c", "#5f5e60"
 
 
 #: how much larger than it is written a text is laid out
@@ -636,7 +635,7 @@ class QuestTree(QWidget):
             return
         done = all(self.nodes[k.before].state == DONE for t in tops
                    for k in t.links if k.before in self.nodes)
-        colour = QColor(HOT if hot else MET if done else OPEN)
+        colour = QColor(TEXT if hot else MET if done else OPEN)
         # it stays a line when all of the tree is in sight
         thick = max(2.4 if hot else 1.6, .9 / self.zoom)
         p.setBrush(Qt.BrushStyle.NoBrush)
