@@ -583,8 +583,7 @@ class OpenSave:
         #: (card id, setting) -> the new stored value
         self._edits: dict[tuple[str, str], int] = {}
         #: (what it was in, the abyss gear, the stack it went to) -> how many
-        #: of that stack came out of its sockets: 0 when the player took them
-        #: off the stack since
+        #: of that stack came out of its sockets: 0 when the stack went
         self._came_out: dict[tuple[str, int, str], int] = {}
         #: card id -> an item to add
         self._added: dict[str, _Added] = {}
@@ -2124,10 +2123,14 @@ class OpenSave:
                          self._catalog.item_title(a.offer.key), a.count,
                          a.level, settings=(self._hinted(a.offer.key, s),)
                          if s else (), added=True,
-                         about="" if a.offer != I.offers(self._catalog).items[
-                             a.offer.key] else self._held(a.offer),
+                         about=self._held(a.offer) if X.of_offer(a.offer)
+                         == self._new_has(a.offer) else "",
                          stored=a.place == STORAGE,
                          new=True, sockets=X.of_offer(a.offer))
+
+    def _new_has(self, offer: I.Offer) -> tuple[int, ...]:
+        """What the game puts in the sockets of a new one."""
+        return X.of_offer(I.offers(self._catalog).items[offer.key])
 
     def _held(self, offer: I.Offer) -> str:
         """The abyss gear a new one has, which the game puts in it."""
@@ -2330,10 +2333,8 @@ class OpenSave:
                 text = tr("save.save.change_added_stored" if stored
                           else "save.save.change_added", item=title)
             out.append(Change(f"{card}|{ADDED}", text, card))
-            if a.offer != (
-                    new := I.offers(self._catalog).items[a.offer.key]):
-                out.append(self._sockets_change(
-                    card, X.of_offer(new), X.of_offer(a.offer)))
+            if (now := X.of_offer(a.offer)) != (new := self._new_has(a.offer)):
+                out.append(self._sockets_change(card, new, now))
         out += [Change(f"{card}|{MOVED}", tr(
             "save.save.change_moved", item=self.item(card).title), card)
             for card in self._stored]
@@ -2756,8 +2757,8 @@ class OpenSave:
                 gear=self._catalog.item_title(key), why=e)) from None
 
     def _out_of_bag(self, card: str, key: int, n: int) -> None:
-        """Take back what :meth:`_into_bag` did, wherever the stack is now,
-        but not what the player took off it since."""
+        """Take back what :meth:`_into_bag` did, wherever the stack is now.
+        When the player took more off it since, what is left goes."""
         for at in reversed([k for k in self._came_out if k[:2] == (card, key)]):
             less = min(n, self._came_out[at])
             self._came_out[at] -= less
@@ -2768,9 +2769,11 @@ class OpenSave:
                     self._added[stack] = replace(a, count=a.count - less)
                 else:
                     del self._added[stack], self._slots[stack]
+                    self._came_out.update({
+                        k: 0 for k in self._came_out if k[2] == stack})
             elif less:
                 was = self._in_save(stack).count
-                now = self._edits.pop((stack, COUNT), was) - less
+                now = max(1, self._edits.pop((stack, COUNT), was) - less)
                 if now != was:
                     self._edits[stack, COUNT] = now
 
@@ -2781,9 +2784,6 @@ class OpenSave:
         REFINE, or the COUNT of one of the camp's resources. Raises :class:`BadValue` when the value isn't taken."""
         s = self._setting(card, name)
         stored = check_value(s, stored)
-        if name == COUNT and stored < s.value:
-            self._came_out.update({
-                k: 0 for k in self._came_out if k[2] == card})
         if card in self._added:
             self._added[card] = replace(
                 self._added[card],

@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear}: powinno trafić do torby, ale to niemożliwe. {why}",
   "save.page.sockets": "Gniazda…",
   "save.page.sockets_of": "Gniazda: {item}",
-  "save.page.sockets_about": "To, co wkładasz, jest za darmo. To, co wyjmujesz, trafia do Twojej torby.",
+  "save.page.sockets_about": "To, co wkładasz, jest za darmo.",
   "save.page.socket_n": "Gniazdo {n}",
   "save.page.socket_closed": "Zamknięte",
   "save.page.socket_is_empty": "Puste",

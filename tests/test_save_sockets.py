@@ -4,7 +4,9 @@ real ones with the game's own tables (skipped without ``CDSE_TEST_SAVES`` and
 """
 from __future__ import annotations
 
+import contextlib
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -117,7 +119,7 @@ def test_it_goes_on_the_stack_there_is_and_off_it_again(
     doc.set_sockets("bag/0", (0,))
     doc.set("bag/1", S.COUNT, 5)            # fewer than there were
     doc.undo(change)
-    assert doc.item("bag/1").count == 5
+    assert doc.item("bag/1").count == 4     # the one that went back
     assert doc.item("bag/0").sockets == (FANG,)
 
 
@@ -181,10 +183,11 @@ def test_none_is_lost_and_none_is_doubled(folder, way, stack):  # noqa: F811
         assert len(said) == len(set(said))
 
 
-def _do_something(rng: random.Random, doc: S.OpenSave, first: dict) -> None:
+def _do_something(rng: random.Random, doc: S.OpenSave, first: dict,
+                  *more: str) -> None:
     card = rng.choice([it.id for it in (*doc.bag, *doc.storage, *doc.worn)])
     do = rng.choice(("sockets", "sockets", "undo", "undo", "away", "remove",
-                     "move", "wear", "take_off"))
+                     "move", "wear", "take_off", *more))
     if do == "sockets":
         card = rng.choice(sorted(first))
         doc.set_sockets(card, tuple(rng.choice((0, k)) for k in first[card]))
@@ -192,8 +195,29 @@ def _do_something(rng: random.Random, doc: S.OpenSave, first: dict) -> None:
         doc.undo(rng.choice(doc.changes()).id)
     elif do == "away":
         doc.bring_back(doc.discard())
+    elif do == "less":
+        doc.step(rng.choice([it.id for it in (*doc.bag, *doc.storage)
+                             if it.key == FANG]), S.COUNT, -1)
     elif do != "remove" or rng.random() < .3:
         getattr(doc, do)(card)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_none_is_doubled_when_the_player_lowers_stacks(
+        folder, seed):  # noqa: F811
+    rng = random.Random(seed)
+    doc = made(folder, [sword(21, 0, FANG, FANG), sword(22, 1, 0, FANG), *(
+        [Y.item(FANG, 24, 3, 3)] if seed % 2 else [])],
+        [worn(Y.SPIKED, 11, 0, **places(FANG))],
+        chest=[Y.item(Y.HIDE, 34, 9, 0)])
+    first = {it.id: it.sockets for it in (*doc.bag, *doc.worn) if it.sockets}
+    n = gems(doc)
+    for _ in range(150):
+        with contextlib.suppress(S.SaveProblem, IndexError):
+            _do_something(rng, doc, first, "less", "less")
+        assert gems(doc) <= n, texts(doc)
+    doc.discard()
+    assert gems(doc) == n
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -240,6 +264,54 @@ def test_the_players_own_count_stays(folder):  # noqa: F811
     doc.set("bag/1", S.COUNT, 2)
     take_back(doc, "bag/1", S.COUNT)
     assert not doc.changes() and gems(doc) == 8
+
+
+@pytest.mark.parametrize("stack", [0, 7])
+@pytest.mark.parametrize(("typed", "left"), [
+    ((), 0), (("-", "+"), 0), (("-",), -1), (("1", "12"), 4)])
+def test_the_count_of_the_stack_is_changed_in_between(
+        folder, stack, typed, left):  # noqa: F811
+    """A number that is typed is a smaller one at first."""
+    doc = made(folder, [sword(21, 0, FANG), *(
+        [Y.item(FANG, 22, stack, 1)] if stack else [])])
+    doc.set_sockets("bag/0", (0,))
+    on = next(it.id for it in doc.bag if it.key == FANG)
+    if not stack:                           # it is never fewer than one
+        left = {("-", "+"): 1, ("-",): 0, ("1", "12"): 11}.get(typed, left)
+    for t in typed:
+        if t in "-+":
+            doc.step(on, S.COUNT, 1 if t == "+" else -1)
+        else:
+            doc.set_text(on, S.COUNT, t)
+    take_back(doc, "bag/0", S.SOCKETS)
+    assert doc.item("bag/0").sockets == (FANG,)
+    assert gems(doc) == stack + 1 + left
+
+
+def test_two_things_and_a_stack_the_player_lowers(folder):  # noqa: F811
+    doc = made(folder, [sword(21, 0, FANG, FANG), sword(22, 1, FANG)])
+    doc.set_sockets("bag/0", (0, 0))
+    doc.set_sockets("bag/1", (0,))
+    doc.step(next(it.id for it in doc.bag if it.added), S.COUNT, -1)
+    take_back(doc, "bag/0", S.SOCKETS)
+    assert gems(doc) == 2                   # one of the three is deleted
+    take_back(doc, "bag/1", S.SOCKETS)
+    assert gems(doc) == 3 and not doc.changes()
+
+
+def test_a_new_one_put_as_it_was_and_another_language(
+        folder, monkeypatch):  # noqa: F811
+    doc = made(folder)
+    known = I.offers(CATALOG).items
+    monkeypatch.setitem(known, Y.SPIKED, replace(
+        known[Y.SPIKED], opened=3))
+    card = doc.add(Y.SPIKED)
+    doc.set_sockets(card, (0, 0, 0))
+    doc.set_sockets(card, (FANG, 0, 0))
+    assert len(texts(doc)) == 1 and "Fang I" in doc.item(card).about
+    monkeypatch.setitem(known, Y.SPIKED, replace(
+        known[Y.SPIKED], warning="Achtung"))    # its texts are read again
+    assert len(texts(doc)) == 1
 
 
 def test_two_things_and_one_stack(folder):  # noqa: F811

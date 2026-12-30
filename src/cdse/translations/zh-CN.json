@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} 本应移到您的背包，但无法移入。{why}",
   "save.page.sockets": "插槽…",
   "save.page.sockets_of": "{item} 的插槽",
-  "save.page.sockets_about": "放入的齿轮免费。取出的会移到您的背包。",
+  "save.page.sockets_about": "放入的齿轮免费。",
   "save.page.socket_n": "插槽 {n}",
   "save.page.socket_closed": "未开启",
   "save.page.socket_is_empty": "空",

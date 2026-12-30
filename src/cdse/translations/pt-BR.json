@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} iria para sua bolsa, mas não é possível. {why}",
   "save.page.sockets": "Encaixes…",
   "save.page.sockets_of": "Encaixes de {item}",
-  "save.page.sockets_about": "O que você coloca é grátis. O que você retira vai para sua bolsa.",
+  "save.page.sockets_about": "O que você coloca é grátis.",
   "save.page.socket_n": "Encaixe {n}",
   "save.page.socket_closed": "Fechado",
   "save.page.socket_is_empty": "Vazio",

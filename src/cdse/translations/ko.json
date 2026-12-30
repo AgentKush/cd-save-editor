@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear}: 가방으로 가야 하지만 그럴 수 없습니다. {why}",
   "save.page.sockets": "소켓…",
   "save.page.sockets_of": "소켓: {item}",
-  "save.page.sockets_about": "끼우는 것은 무료입니다. 뺀 것은 가방으로 갑니다.",
+  "save.page.sockets_about": "끼우는 것은 무료입니다.",
   "save.page.socket_n": "소켓 {n}",
   "save.page.socket_closed": "닫힘",
   "save.page.socket_is_empty": "비어 있음",

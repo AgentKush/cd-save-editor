@@ -1645,8 +1645,11 @@ class SaveEditorPage(QWidget):
         if done:
             self._after_edit()
             self._show_item()
-            self._say(tr("save.page.sockets_changed",
-                         item=self._doc.item(card).title))
+            # it may be as it was in the save again
+            if any(c.id == f"{card}|{S.SOCKETS}"
+                   for c in self._doc.changes()):
+                self._say(tr("save.page.sockets_changed",
+                             item=self._doc.item(card).title))
 
     def mark_seen(self) -> None:
         """Take the "!" from everything in the bag and the storage."""

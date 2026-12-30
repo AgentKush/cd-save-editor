@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} irait dans votre sac, mais c'est impossible. {why}",
   "save.page.sockets": "Emplacements…",
   "save.page.sockets_of": "Emplacements de {item}",
-  "save.page.sockets_about": "Ce que vous mettez est gratuit. Ce que vous retirez va dans votre sac.",
+  "save.page.sockets_about": "Ce que vous mettez est gratuit.",
   "save.page.socket_n": "Emplacement {n}",
   "save.page.socket_closed": "Fermé",
   "save.page.socket_is_empty": "Vide",

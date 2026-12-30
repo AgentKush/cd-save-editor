@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} はインベントリに移るはずですが、移せません。{why}",
   "save.page.sockets": "スロット…",
   "save.page.sockets_of": "{item} のスロット",
-  "save.page.sockets_about": "付けるものは無料です。外したものはインベントリに移ります。",
+  "save.page.sockets_about": "付けるものは無料です。",
   "save.page.socket_n": "スロット {n}",
   "save.page.socket_closed": "未開放",
   "save.page.socket_is_empty": "空き",

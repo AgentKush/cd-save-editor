@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} seharusnya masuk ke tas, tetapi tidak bisa. {why}",
   "save.page.sockets": "Soket…",
   "save.page.sockets_of": "Soket {item}",
-  "save.page.sockets_about": "Yang Anda pasang gratis. Yang Anda lepas masuk ke tas.",
+  "save.page.sockets_about": "Yang Anda pasang gratis.",
   "save.page.socket_n": "Soket {n}",
   "save.page.socket_closed": "Tertutup",
   "save.page.socket_is_empty": "Kosong",

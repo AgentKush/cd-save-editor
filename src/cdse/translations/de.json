@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} käme in deine Tasche, aber das geht nicht. {why}",
   "save.page.sockets": "Sockel …",
   "save.page.sockets_of": "Sockel von {item}",
-  "save.page.sockets_about": "Was du einsetzt, ist kostenlos. Was du herausnimmst, kommt in deine Tasche.",
+  "save.page.sockets_about": "Was du einsetzt, ist kostenlos.",
   "save.page.socket_n": "Sockel {n}",
   "save.page.socket_closed": "Geschlossen",
   "save.page.socket_is_empty": "Leer",

@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} andrebbe nella tua borsa, ma non è possibile. {why}",
   "save.page.sockets": "Slot…",
   "save.page.sockets_of": "Slot di {item}",
-  "save.page.sockets_about": "Ciò che inserisci è gratis. Ciò che togli va nella tua borsa.",
+  "save.page.sockets_about": "Ciò che inserisci è gratis.",
   "save.page.socket_n": "Slot {n}",
   "save.page.socket_closed": "Chiuso",
   "save.page.socket_is_empty": "Vuoto",

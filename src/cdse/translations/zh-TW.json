@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} 本應移到您的物品欄，但無法移入。{why}",
   "save.page.sockets": "插槽…",
   "save.page.sockets_of": "{item} 的插槽",
-  "save.page.sockets_about": "放入的齒輪免費。取出的會移到您的物品欄。",
+  "save.page.sockets_about": "放入的齒輪免費。",
   "save.page.socket_n": "插槽 {n}",
   "save.page.socket_closed": "未開啟",
   "save.page.socket_is_empty": "空",

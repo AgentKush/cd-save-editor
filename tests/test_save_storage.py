@@ -569,7 +569,7 @@ def test_nothing_moves_unasked(make):  # noqa: F811
     assert not done.changes()
     with pytest.raises(S.SaveProblem, match="are for the rewards"):
         done.add(Y.AXE)
-    done._added["new/1"] = S._Added(I.Offer(Y.AXE, 1, 0, 0, 0, (), False),
+    done._added["new/1"] = S._Added(I.offers(done._catalog).items[Y.AXE],
                                     49, 5, 1, 0)
     done._slots["new/1"] = 49
     assert len(done.changes()) == 1 and not done.making_room()

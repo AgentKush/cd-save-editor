@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} çantanıza gitmeliydi ama bu mümkün değil. {why}",
   "save.page.sockets": "Yuvalar…",
   "save.page.sockets_of": "Yuvalar: {item}",
-  "save.page.sockets_about": "Taktıklarınız ücretsizdir. Çıkardıklarınız çantanıza gider.",
+  "save.page.sockets_about": "Taktıklarınız ücretsizdir.",
   "save.page.socket_n": "Yuva {n}",
   "save.page.socket_closed": "Kapalı",
   "save.page.socket_is_empty": "Boş",

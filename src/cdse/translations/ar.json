@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "كان يجب أن يُنقل إلى حقيبتك، لكن ذلك غير ممكن: {gear}. {why}",
   "save.page.sockets": "المقابس…",
   "save.page.sockets_of": "مقابس: {item}",
-  "save.page.sockets_about": "ما تضعه مجاني. وما تخرجه يُنقل إلى حقيبتك.",
+  "save.page.sockets_about": "ما تضعه مجاني.",
   "save.page.socket_n": "المقبس {n}",
   "save.page.socket_closed": "مغلق",
   "save.page.socket_is_empty": "فارغ",

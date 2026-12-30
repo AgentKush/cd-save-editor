@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear} iría a tu bolsa, pero no es posible. {why}",
   "save.page.sockets": "Espacios…",
   "save.page.sockets_of": "Espacios de {item}",
-  "save.page.sockets_about": "Lo que pones es gratis. Lo que sacas va a tu bolsa.",
+  "save.page.sockets_about": "Lo que pones es gratis.",
   "save.page.socket_n": "Espacio {n}",
   "save.page.socket_closed": "Cerrado",
   "save.page.socket_is_empty": "Vacío",

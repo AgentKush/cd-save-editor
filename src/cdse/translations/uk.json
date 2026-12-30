@@ -2301,7 +2301,7 @@
   "save.save.socket_stays": "{gear}: мало б переміститися в сумку, але це неможливо. {why}",
   "save.page.sockets": "Гнізда…",
   "save.page.sockets_of": "Гнізда: {item}",
-  "save.page.sockets_about": "Те, що ви вставляєте, безкоштовне. Те, що ви виймаєте, потрапляє в сумку.",
+  "save.page.sockets_about": "Те, що ви вставляєте, безкоштовне.",
   "save.page.socket_n": "Гніздо {n}",
   "save.page.socket_closed": "Закрито",
   "save.page.socket_is_empty": "Порожньо",
