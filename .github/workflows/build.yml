@@ -106,6 +106,8 @@ jobs:
               tar -czf nexus.tar.gz -C dist .
               rm -r dist/* && mv nexus.tar.gz dist/crimson-desert-save-editor-linux.tar.gz ;;
             macOS)
+              # the step before leaves the first one's image open
+              hdiutil detach /tmp/image -force || true
               bash scripts/build-macos.sh
               python scripts/try-nexus.py "dist/Crimson Desert Save Editor.app/Contents/MacOS/Crimson Desert Save Editor"
               rm -rf dist/*.app "dist/Crimson Desert Save Editor" ;;
