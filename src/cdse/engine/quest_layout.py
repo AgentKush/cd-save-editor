@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise, permutations
+from itertools import combinations, pairwise, permutations
 
 from cdse.engine.quest_tables import PLACE, Link
 
@@ -455,6 +455,88 @@ def _channel(up_of: dict[_Node, dict[_Node, set[Link]]],
     return list(nets.values())
 
 
+def _ends(nets: list[_Net], spot: dict[_Node, tuple[float, float]],
+          strands: dict[_Node, list[_Net]], width: float
+          ) -> dict[_Node, list[_Net]]:
+    """Give the lines between two rows their places at the cards, so that
+    they cross as little as they can. Returns which leave each node of the
+    upper row, from the left."""
+    leaves: dict[_Node, list[_Net]] = defaultdict(list)
+    comes: dict[_Node, list[_Net]] = defaultdict(list)
+    for net in nets:
+        for u in net.ups:
+            leaves[u].append(net)
+        for n, _i in net.downs:
+            if n not in comes or comes[n][-1] is not net:
+                comes[n].append(net)
+
+    def place(n: _Node, i: int, count: int) -> float:
+        apart = min(_APART, (width - 40) / max(1, count - 1)) \
+            if not isinstance(n, tuple) else _APART * .6
+        return spot[n][0] + (i - (count - 1) / 2) * apart
+
+    def settle() -> None:
+        """Where each line leaves and comes to a card, side by side in
+        the order they have there."""
+        for u, mine in leaves.items():
+            for i, net in enumerate(mine):
+                net.tops[u] = place(u, i, len(mine))
+        for net in nets:
+            net.feet = [place(n, i, len(strands[n]))
+                        if isinstance(n, tuple)
+                        else place(n, comes[n].index(net), len(comes[n]))
+                        for n, i in net.downs]
+            if len(net.ups) == len(net.downs) == 1 \
+                    and isinstance(net.downs[0][0], tuple):
+                [u], [foot] = net.ups, net.feet
+                if not isinstance(u, tuple) and len(leaves[u]) == 1 \
+                        and abs(foot - net.tops[u]) <= _NEARLY:
+                    net.tops[u] = foot
+        # all that come to a card move aside a little when one of them
+        # then goes straight down, or there would be a kink
+        for n, mine in comes.items():
+            if isinstance(n, tuple):
+                continue
+            feet = [(net, [d for d, _i in net.downs].index(n))
+                    for net in mine]
+            aside = [x - net.feet[i] for net, i in feet
+                     for x in net.tops.values()
+                     if abs(x - net.feet[i]) <= (
+                         _NEARLY if len(net.ups) == len(net.downs) == 1
+                         else _APART)]
+            if aside:
+                by = min(aside, key=abs)
+                for net, i in feet:
+                    net.feet[i] += by
+
+    def cost() -> tuple[int, float]:
+        """How often they have to cross, and how far they go."""
+        settle()
+        return sum(min(_worse(a, b), _worse(b, a))
+                   for a, b in combinations(nets, 2)), sum(
+            high - low for low, high in (net.span() for net in nets))
+    for mine in leaves.values():
+        mine.sort(key=lambda net: sum(
+            spot[n][0] for n, _i in net.downs) / len(net.downs))
+    for n, mine in comes.items():
+        if not isinstance(n, tuple):
+            mine.sort(key=lambda net: sum(
+                spot[u][0] for u in net.ups) / len(net.ups))
+    best, better = cost(), True
+    while better and best[0]:
+        better = False
+        for mine in (*leaves.values(), *(
+                m for n, m in comes.items() if not isinstance(n, tuple))):
+            for i in range(len(mine) - 1):
+                mine[i], mine[i + 1] = mine[i + 1], mine[i]
+                if (now := cost()) < best:
+                    best, better = now, True
+                else:
+                    mine[i], mine[i + 1] = mine[i + 1], mine[i]
+    settle()
+    return leaves
+
+
 def route(places: Places, height: float, width: float) -> list[Net]:
     """The lines of these places, for cards of that size."""
     spot: dict[_Node, tuple[float, float]] = dict(places.at)
@@ -473,43 +555,7 @@ def route(places: Places, height: float, width: float) -> list[Net]:
     strands: dict[_Node, list[_Net]] = defaultdict(list)
     for low in sorted(rows, reverse=True):      # from below: see _channel
         nets = _channel(rows[low], strands)
-        leaves: dict[_Node, list[_Net]] = defaultdict(list)
-        comes: dict[_Node, list[_Net]] = defaultdict(list)
-        for net in nets:
-            for u in net.ups:
-                leaves[u].append(net)
-            for n, _i in net.downs:
-                if n not in comes or comes[n][-1] is not net:
-                    comes[n].append(net)
-
-        def aim(net: _Net) -> float:
-            return sum(spot[n][0] for n, _i in net.downs) / len(net.downs)
-
-        def place(n: _Node, i: int, count: int) -> float:
-            apart = min(_APART, (width - 40) / max(1, count - 1)) \
-                if not isinstance(n, tuple) else _APART * .6
-            return spot[n][0] + (i - (count - 1) / 2) * apart
-        for u, mine in leaves.items():
-            mine.sort(key=aim)
-            for i, net in enumerate(mine):
-                net.tops[u] = place(u, i, len(mine))
-            strands[u] = mine
-        for net in nets:
-            net.feet = [place(n, i, len(strands[n])) if isinstance(n, tuple)
-                        else place(n, comes[n].index(net), len(comes[n]))
-                        for n, i in net.downs]
-            if len(net.ups) == len(net.downs) == 1:
-                [u], [(n, _i)], [foot] = net.ups, net.downs, net.feet
-                if abs(foot - net.tops[u]) <= _NEARLY:
-                    if not isinstance(n, tuple) and len(comes[n]) == 1:
-                        net.feet = [net.tops[u]]
-                    elif not isinstance(u, tuple) and len(leaves[u]) == 1:
-                        net.tops[u] = foot
-            for i, (n, _i) in enumerate(net.downs):     # or there's a kink
-                if not isinstance(n, tuple) and len(comes[n]) == 1:
-                    net.feet[i] = next(
-                        (x for x in net.tops.values()
-                         if abs(x - net.feet[i]) <= _APART), net.feet[i])
+        strands.update(_ends(nets, spot, strands, width))
         top = max(spot[u][1] for net in nets for u in net.ups) + height / 2
         end = low - height / 2
         bent = [net for net in nets if not net.straight]

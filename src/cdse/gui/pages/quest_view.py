@@ -33,6 +33,7 @@ from cdse.engine.save_quests import DONE, NOW, UNMET, SaveQuests
 from cdse.gui.page_texts import Wrapped
 from cdse.gui.pages.journal_board import Photo
 from cdse.gui.pages.quest_dialogs import EXPERIMENT
+from cdse.gui.pages.quest_line_key import LineKey
 from cdse.gui.pages.quest_tree_view import (
     COLUMN,
     ENDS,
@@ -266,6 +267,7 @@ class QuestPage(QWidget):
         self.tree.picked.connect(self._on_card)
         self.tree.moved.connect(self.moved)
         left.addWidget(self.tree, 1)
+        self.key = LineKey(self.tree, self._label, self._button)
         self.back.clicked.connect(lambda: self.step(-1))
         self.on.clicked.connect(lambda: self.step(1))
         self.home.clicked.connect(self.go_home)

@@ -58,8 +58,9 @@ from cdse.gui.pages.skill_tree_view import (
 from cdse.gui.pages.world_map_view import GREEN
 from cdse.i18n import tr
 
-__all__ = ["COLUMN", "ENDS", "ROW", "STARTS_ANEW", "Node", "QuestTree",
-           "paint_sign"]
+__all__ = ["COLUMN", "ENDS", "HOT", "MAP_ROOM", "MET", "OPEN", "ROW",
+           "STARTS_ANEW", "Node", "QuestTree", "line_pen", "paint_sign",
+           "paint_tip"]
 
 #: a card, and the room it takes with the space around it
 _W, _H = 240, 86
@@ -78,6 +79,10 @@ _LEFT, _MID = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignVCenter
 _CENTRE = Qt.AlignmentFlag.AlignHCenter
 #: where the small map is, from the corner, and its longest side
 _MAP_GAP, _MAP = 12, 170
+#: at the most this much at the left is the small map's
+MAP_ROOM = _MAP + 2 * _MAP_GAP
+#: a line is the chosen quest's, or what it starts from is done, or isn't
+HOT, MET, OPEN = TEXT, "#a98a5c", "#5f5e60"
 
 
 #: how much larger than it is written a text is laid out
@@ -243,6 +248,24 @@ def paint_sign(p: QPainter, state: str, x: float, y: float, r: float
     else:
         p.drawEllipse(QPointF(0, 0), r * .85, r * .85)
     p.restore()
+
+
+def line_pen(colour: QColor, thick: float, whole: bool) -> QPen:
+    """What a line is drawn with; dashes when only some steps wait."""
+    pen = QPen(colour, thick, Qt.PenStyle.SolidLine,
+               Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+    if not whole:
+        pen.setDashPattern([4, 3])
+    return pen
+
+
+def paint_tip(p: QPainter, end: QPointF, colour: QColor, whole: bool
+              ) -> None:
+    """The tip of a line that ends there, going down."""
+    p.setPen(QPen(colour, 1.2, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
+    p.setBrush(colour if whole else QColor(DARK))
+    p.drawPolygon([end, end + QPointF(-5, -9), end + QPointF(5, -9)])
 
 
 class QuestTree(QWidget):
@@ -613,7 +636,7 @@ class QuestTree(QWidget):
             return
         done = all(self.nodes[k.before].state == DONE for t in tops
                    for k in t.links if k.before in self.nodes)
-        colour = QColor(TEXT if hot else "#a98a5c" if done else "#5f5e60")
+        colour = QColor(HOT if hot else MET if done else OPEN)
         # it stays a line when all of the tree is in sight
         thick = max(2.4 if hot else 1.6, .9 / self.zoom)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -621,23 +644,14 @@ class QuestTree(QWidget):
         p.setPen(QPen(QColor(DARK), thick + 5, Qt.PenStyle.SolidLine,
                       Qt.PenCapStyle.FlatCap))
         p.drawPath(path)
-        pen = QPen(colour, thick, Qt.PenStyle.SolidLine,
-                   Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
-        if not net.whole:
-            pen.setDashPattern([4, 3])
-        p.setPen(pen)
+        p.setPen(line_pen(colour, thick, net.whole))
         p.drawPath(path)
-        p.setPen(QPen(colour, 1.2, Qt.PenStyle.SolidLine,
-                      Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
-        p.setBrush(colour if net.whole else QColor(DARK))
         for b in bottoms:
             if b.quest:
                 # above the small words on the card's edge
                 over = 11 if self._far(_SMALL) < 1 and b.quest in self.nodes \
                     and self.nodes[b.quest].above else 1
-                end = QPointF(b.x, b.y - over)
-                p.drawPolygon([end, end + QPointF(-5, -9),
-                               end + QPointF(5, -9)])
+                paint_tip(p, QPointF(b.x, b.y - over), colour, net.whole)
 
     def _paint_card(self, p: QPainter, key: int, box: QRectF) -> None:
         small, tiny = self._far(_SMALL), self._far(_TINY)

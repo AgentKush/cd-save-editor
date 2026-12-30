@@ -306,6 +306,32 @@ def test_the_lines():
         b.quest == 4 for b in n.bottoms)} == {True, False}
 
 
+def crossings(nets) -> int:
+    """How often the level part of a line meets one that goes down."""
+    return sum(min(xs) + .5 < e.x < max(xs) - .5
+               and min(e.y, b.level) + .5 < a.level < max(e.y, b.level) - .5
+               for a in nets
+               for xs in [[e.x for e in (*a.tops, *a.bottoms)]]
+               for b in nets if b is not a for e in (*b.tops, *b.bottoms))
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_lines_dont_cross_for_nothing(first):
+    """Two that come to one card from two sides, one whole and one not: each
+    comes to its own side, and one that is nearly above goes straight."""
+    both = [Link(1, 3, whole=first), Link(2, 3, whole=not first)]
+    for left, right in ((100.0, 700.0), (100.0, 412.0), (380.0, 700.0)):
+        p = L.Places({1: (left, 43.0), 2: (right, 43.0), 3: (400.0, 191.0)},
+                     width=900, height=300)
+        p.wires = [L.Wire(k, (p.at[k.before], p.at[3])) for k in both]
+        nets = lines_are_clean(p, 86, 240)
+        assert len(nets) == 2 and crossings(nets) == 0
+        feet = {n.tops[0].quest: n.bottoms[0].x for n in nets}
+        assert feet[1] < feet[2]
+        for key, x in ((1, left), (2, right)):
+            assert abs(x - 400) > 26 or feet[key] == x
+
+
 def test_nothing_to_place():
     p = L.arrange([], [], card=100, row=50)
     assert not p.at and not p.wires and p.height == 0 and p.loose is None
@@ -362,7 +388,8 @@ def test_the_games_quests_with_the_dlc(real):  # noqa: F811
     for story in (True, False):
         keys = [k for k, q in b.quests.items() if q.story is story]
         p = L.arrange(keys, b.links, card=268, row=148)
-        lines_are_clean(p, 86, 240)
+        nets = lines_are_clean(p, 86, 240)
+        assert not story or crossings(nets) == 0
         spots = sorted(p.at.values())
         assert len(set(spots)) == len(keys)
         assert not any(abs(a[0] - c[0]) < 263 and a[1] == c[1]

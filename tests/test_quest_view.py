@@ -437,6 +437,43 @@ def test_the_cards_come_back_after_the_whole_tree(make):  # noqa: F811
     assert set(drawn) == {V._WHOLE}
 
 
+def test_what_the_lines_mean(make):  # noqa: F811
+    """A box in the corner says it. It can be folded, stays so, and lies on
+    nothing else; a click on it isn't one on the card below."""
+    _p, q = opened(make)
+    t, key = q.tree, q.key
+    assert key.isVisibleTo(q) and key.is_shown
+    for text in ("The whole quest waits", "Only some steps wait",
+                 "is done", "isn't done yet", "you have chosen"):
+        assert text in seen(key)
+    assert t.rect().contains(key.geometry())
+    assert key.geometry().left() > V.MAP_ROOM
+    for x in key.findChildren(QLabel):      # nothing is cut off
+        assert x.height() >= x.heightForWidth(x.width())
+    t._go(t.to_tree(QPointF(t.rect().center())), 1.0, False)
+    was = q.chosen
+    other = next(k for k in t.nodes if k != was)
+    t.middle = QPointF(*t.places.at[other]) - (
+        QPointF(key.geometry().center()) - QPointF(t.rect().center()))
+    QTest.mouseClick(key, Qt.MouseButton.LeftButton, pos=QPoint(3, 3))
+    QTest.mouseClick(key._rows, Qt.MouseButton.LeftButton)
+    assert q.chosen == was
+    high = key.height()
+    click(key.fold)
+    assert not key.is_shown and key.height() < high
+    assert "Only some" not in seen(key)
+    assert t.rect().contains(key.geometry())
+    assert not type(key)(t, q._label, q._button).is_shown
+    click(key.fold)
+    assert key.is_shown and key.height() == high
+    assert type(key)(t, q._label, q._button).is_shown
+    # it follows the corner, and goes where there is no room
+    t.resize(900, 500)
+    assert key.geometry().right() == 900 - 13
+    t.resize(300, 100)
+    assert key.isHidden()
+
+
 def test_the_notifications_are_only_shown(make):  # noqa: F811
     p, _q = opened(make, tab="alerts", alerts=[
         alert(0, 5000, _knowledgeKey=Q.CAT, _level=1),
