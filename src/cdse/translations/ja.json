@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "無料で手に入ります。そこに装備していたものは、インベントリか個人倉庫に移ります。",
   "save.mounts.worn_now": "これはもう装備しています。",
   "save.mounts.add_title": "乗り物を追加",
-  "save.mounts.add_about": "乗り物は無料で、保存すると自分のものになります。ゲームではまだ試されていないため、バックアップを残しておいてください。",
+  "save.mounts.add_about": "乗り物は無料で、保存すると自分のものになります。",
   "save.mounts.search": "乗り物を検索",
   "save.mounts.add_yes": "追加",
   "save.mounts.none_found": "その名前の乗り物はありません。",

@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "Você o recebe de graça. O que estava em uso ali vai para sua bolsa ou seu Armazém Pessoal.",
   "save.mounts.worn_now": "Já está usando esta peça.",
   "save.mounts.add_title": "Adicionar uma montaria",
-  "save.mounts.add_about": "A montaria é grátis e é sua quando você salvar. Isto ainda não foi testado no jogo, então guarde o backup.",
+  "save.mounts.add_about": "A montaria é grátis e é sua quando você salvar.",
   "save.mounts.search": "Pesquise uma montaria",
   "save.mounts.add_yes": "Adicionar",
   "save.mounts.none_found": "Nenhuma montaria tem esse nome.",

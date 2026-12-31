@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "Lo consigues gratis. Lo que llevaba puesto ahí va a tu bolsa o a tu Almacén personal.",
   "save.mounts.worn_now": "Ya lleva esta pieza.",
   "save.mounts.add_title": "Añadir una montura",
-  "save.mounts.add_about": "La montura es gratis y será tuya cuando guardes. Esto aún no se ha probado en el juego, así que conserva la copia de seguridad.",
+  "save.mounts.add_about": "La montura es gratis y será tuya cuando guardes.",
   "save.mounts.search": "Busca una montura",
   "save.mounts.add_yes": "Añadir",
   "save.mounts.none_found": "Ninguna montura tiene ese nombre.",

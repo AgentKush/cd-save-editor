@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "您可免费获得它。原来穿戴在那里的装备会移到您的背包或个人仓库。",
   "save.mounts.worn_now": "已经穿着这一件。",
   "save.mounts.add_title": "添加坐骑",
-  "save.mounts.add_about": "坐骑是免费的，保存后即归您所有。这尚未在游戏中试过，因此请保留备份。",
+  "save.mounts.add_about": "坐骑是免费的，保存后即归您所有。",
   "save.mounts.search": "搜索坐骑",
   "save.mounts.add_yes": "添加",
   "save.mounts.none_found": "没有该名称的坐骑。",

@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "Du bekommst sie kostenlos. Was dort angelegt war, kommt in deine Tasche oder in dein Privates Lager.",
   "save.mounts.worn_now": "Das trägt es schon.",
   "save.mounts.add_title": "Transportmittel hinzufügen",
-  "save.mounts.add_about": "Das Transportmittel ist kostenlos und gehört dir, sobald du speicherst. Das wurde im Spiel noch nicht ausprobiert, behalte also das Backup.",
+  "save.mounts.add_about": "Das Transportmittel ist kostenlos und gehört dir, sobald du speicherst.",
   "save.mounts.search": "Transportmittel suchen",
   "save.mounts.add_yes": "Hinzufügen",
   "save.mounts.none_found": "Kein Transportmittel heißt so.",

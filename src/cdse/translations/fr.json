@@ -2433,7 +2433,7 @@
   "save.mounts.pick_gear_about": "Vous l'obtenez gratuitement. Ce qui était porté à cet endroit va dans votre sac ou votre Dépôt personnel.",
   "save.mounts.worn_now": "Cette pièce est déjà portée.",
   "save.mounts.add_title": "Ajouter une monture",
-  "save.mounts.add_about": "La monture est gratuite et elle est à vous une fois que vous aurez enregistré. Cela n'a pas encore été essayé dans le jeu, gardez donc la copie de secours.",
+  "save.mounts.add_about": "La monture est gratuite et elle est à vous une fois que vous aurez enregistré.",
   "save.mounts.search": "Rechercher une monture",
   "save.mounts.add_yes": "Ajouter",
   "save.mounts.none_found": "Aucune monture ne porte ce nom.",
