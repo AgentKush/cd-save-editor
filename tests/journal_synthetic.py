@@ -382,13 +382,14 @@ def save_body(*, missions: dict[int, dict] | None = None,
               quests: dict[int, int] | None = None, held=(),
               counter_items=(), types=TYPES, tracked: int | None = GUARD,
               alerts=(), more=(), fights=(), places=None, scenes=(),
-              chest=(), houses=(), waiting=(), **lists) -> bytes:
+              chest=(), houses=(), waiting=(), misc=None, **lists) -> bytes:
     """The bag, the skills and the map of the other tests, quest items
     (``held``: item key and slot), the Journal's rows, the ``fights`` and
     their ``places``, ``more`` blocks, and more ``scenes`` with their state.
     A quest is its state, or all of its fields. ``chest`` is the Private
     Storage (``save_editor_synthetic.chest``), if there is one. ``houses``
-    are the HouseKeys of the player's, and ``waiting`` rewards of jobs."""
+    are the HouseKeys of the player's, and ``waiting`` rewards of jobs;
+    ``misc`` is more of the block with the houses."""
     missions = rows() if missions is None else missions
     quests = {P.QUEST: 2, SWORD: 2, SEA: 2, ABYSS: 2, PLACES: 2, LATER: 1,
               GAMES: 2, AMBUSH: 5, CAMP: 2, SIEGE: 2, FAVOR: 2} \
@@ -430,7 +431,7 @@ def save_body(*, missions: dict[int, dict] | None = None,
         ("ContentsMiscSaveData", {"_playerHouseList": [
             ("PlayerHouseSaveData", {"_houseKey": k}) for k in houses],
             "_alertHistorySaveDataList": [
-            ("AlertHistorySaveData", a) for a in alerts]}),
+            ("AlertHistorySaveData", a) for a in alerts], **(misc or {})}),
         ("FactionSaveData", {"_factionNodeElementSaveDataList": [
             ("FactionNodeElementSaveData", {"_ownerFactionKey": k, **v})
             for k, v in (HELD if places is None else places).items()],

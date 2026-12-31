@@ -13,7 +13,7 @@ the app completes the quest, it leaves the end of it to the game. In a save that
 was loaded that way the game had done all of it by itself: the quest was over,
 its rewards were given, the variable of the new camp was on, and the 21 scenes
 of the people there had the same state as in the save of a player who had
-moved long ago. So there is nothing here to repair.
+moved long ago. Only the player's house stays behind: see ``save_plot``.
 
 The companions' ``_spawnPosition`` still says Howling Hill after that, but it
 does so too for one of that other player's, whose camp works.

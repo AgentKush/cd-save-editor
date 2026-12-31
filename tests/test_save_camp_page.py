@@ -125,7 +125,7 @@ def camp(make, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(S, "backups_folder", lambda: tmp_path / "backups")
 
     def camp(*animals, on=(CAMP,), steps=(), places=None, change=None,
-             types=TYPES, part=camp_view.COMRADES):
+             types=TYPES, part=camp_view.COMRADES, more=(), **how):
         p = make(kind="camp", change=change or mine(), types=types,
                  missions=Q.rows() | {
             k: {"_state": 5} for k in (11, 12, 13, *steps)},
@@ -135,7 +135,8 @@ def camp(make, monkeypatch, tmp_path):  # noqa: F811
                   ("MercenaryClanSaveData", {H.LIST: list(
                       animals or there())}),
                   ("TransformSaveData", {"_field": (
-                      "TransformFieldSaveData", {"_fieldTimeRaw": TM.NOW})})])
+                      "TransformFieldSaveData", {"_fieldTimeRaw": TM.NOW})}),
+                  *more], **how)
         wait(lambda: p._camp.loading is None)
         p._camp.show_part(part)
         wait(lambda: p._camp.loading is None)

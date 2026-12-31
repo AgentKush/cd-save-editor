@@ -24,6 +24,7 @@ from cdse.engine import quest_edits as E
 from cdse.engine import save_comrades as CR
 from cdse.engine import save_houses as HO
 from cdse.engine import save_mounts as H
+from cdse.engine import save_plot as PL
 from cdse.engine.game_data import Catalog
 from cdse.engine.save_editor import OpenSave
 from cdse.gui.pages.mounts_view import MountsView, _Portrait
@@ -339,6 +340,11 @@ class HousesView(_Part):
     def _rows(self) -> list[_Row]:
         of = self._doc.houses
         rows = []
+        if self._doc.house_stayed:
+            on = self._doc.moves_house
+            rows.append(_Row(PL.CARD, Face(
+                name=tr("save.plot.title"), changed=on, unmet=not on),
+                self._where()))
         for key in sorted(of.houses, key=lambda k: not self._named(k)):
             title, picture, _about = self._title(key)
             mine = of.has(key) or of.builds(key)
@@ -346,14 +352,29 @@ class HousesView(_Part):
                 name=title, picture=picture, changed=of.builds(key),
                 unmet=not mine), self._how(key)))
         self.count.setText(tr("save.houses.count", n=sum(map(
-            of.has, of.houses)), most=len(of.houses)) if rows else "")
-        self.top_all.setVisible(bool(rows))
+            of.has, of.houses)), most=len(of.houses)) if of.houses else "")
+        self.top_all.setVisible(bool(of.houses))
         self.top_all.setEnabled(bool(of.open()))
         return rows
+
+    def _where(self) -> str:
+        return tr("save.plot.how_moves" if self._doc.moves_house
+                  else "save.plot.how_stayed")
+
+    def _plot(self) -> _Shown:
+        """The house at the camp, which didn't move along with it."""
+        on = self._doc.moves_house
+        return _Shown(tr("save.plot.title"), "", self._where(), (), ((
+            tr("save.plot.undo" if on else "save.plot.move"),
+            lambda: self._do(lambda: self._doc.move_house(not on)), True),),
+            ((tr("save.plot.why"), ""), (tr("save.plot.about"), "dim"),
+             (tr(UNTRIED), "dim")))
 
     def _shown(self) -> _Shown | None:
         if not self._card:
             return None
+        if self._card == PL.CARD:
+            return self._plot()
         of, key = self._doc.houses, int(self._card.removeprefix(HO.CARD))
         title, picture, about = self._title(key)
         below = [(about, "")] if about else []
@@ -504,7 +525,7 @@ class CampView(QWidget):
             return H.PETS
         if card.startswith(CR.CARD):
             return COMRADES
-        if card.startswith(HO.CARD):
+        if card.startswith(HO.CARD) or card == PL.CARD:
             return HOUSES
         if card.startswith(H.CARD) and self._mounts() is not None \
                 and (m := self._mounts().mount(card)) is not None \

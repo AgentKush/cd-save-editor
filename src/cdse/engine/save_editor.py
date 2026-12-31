@@ -82,6 +82,7 @@ from cdse.engine import save_map as M
 from cdse.engine import save_mounts as H
 from cdse.engine import save_people as P
 from cdse.engine import save_place as L
+from cdse.engine import save_plot as PL
 from cdse.engine import save_sockets as X
 from cdse.engine import save_storage as R
 from cdse.engine import save_supplies as U
@@ -146,6 +147,8 @@ _CAMP = C.CARD, C.FULL
 _GO = L.CARD, L.GO
 #: the change of the time of day
 _TIME = TM.CARD, TM.HOUR
+#: that the house at the camp moves to where the camp is
+_HOUSE = PL.CARD, PL.MOVE
 #: the change of the bag's size
 #: the cards of what the character and what the mounts wear
 ON_SOMEBODY = "worn/", H.RIDDEN
@@ -676,6 +679,8 @@ class OpenSave:
             C.LEVELS if self._note_unread else ())
         #: where the camp is in the save, once it was asked
         self._camp_at: L.Camp | None = None
+        #: whether the house didn't move there, once it was asked
+        self._house_stayed: bool | None = None
         self._clock: TM.Clock | None = None
         #: the biggest catches in the save, once they were asked for
         self._catches: dict[int, float] | None = None
@@ -1978,6 +1983,34 @@ class OpenSave:
             raise SaveProblem(why)
         self.houses.set(key, on)
 
+    @property
+    def house_stayed(self) -> bool:
+        """Whether the camp is in the city and the player's house at it isn't,
+        without the changes."""
+        if self._house_stayed is None:
+            self._house_stayed = self._camp_was.spot is L.CITY \
+                and PL.stayed(self._body)
+        return self._house_stayed
+
+    @property
+    def moves_house(self) -> bool:
+        """Whether the changes move it, by themselves or along with the
+        camp."""
+        if self.camp_place.spot is not L.CITY:
+            return False
+        return _HOUSE in self._edits and self.house_stayed \
+            or self.moves_camp and PL.stayed(self._body)
+
+    def move_house(self, on: bool = True) -> None:
+        """Have the house at the camp move to where the camp is. Raises
+        :class:`SaveProblem`."""
+        if not on:
+            self._edits.pop(_HOUSE, None)
+        elif not self.house_stayed or self.camp_place.spot is not L.CITY:
+            raise SaveProblem(tr("save.save.not_there_now"))
+        else:
+            self._edits[_HOUSE] = 1
+
     def why_not_mount(self, card: str) -> str:
         """Why a mount can't be changed, or ""."""
         m = self.mounts.mount(card)
@@ -2783,6 +2816,10 @@ class OpenSave:
                     "save.houses.change", name=self.place_name(house.place)),
                     card))
                 continue
+            if card == PL.CARD:
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.plot.change"), card))
+                continue
             if card == H.PLACES:
                 out.append(Change(f"{card}|{name}", trn(
                     "save.animals.change_places", self.mounts.lost_places()),
@@ -2922,6 +2959,9 @@ class OpenSave:
         """Take out houses, the machine and pets that another change had
         made possible; gives what they are called."""
         out = []
+        if _HOUSE in self._edits and not self.moves_house:
+            out.append(tr("save.plot.title"))
+            self.move_house(False)
         for card, name in list(self._edits):
             if name == HO.BUILD and self.houses is not None:
                 key = int(card.removeprefix(HO.CARD))
@@ -3845,7 +3885,7 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD,
                             FI.CARD, CR.CARD, HO.CARD)) \
                 or card in (C.CARD, L.CARD, B.CARD, TM.CARD, SEEN,
-                            H.PLACES):
+                            H.PLACES, PL.CARD):
             continue
         if name == SOCKETS:
             path = doc._at.get(card) or doc._held_at[card]
@@ -3909,6 +3949,10 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         wanted |= C.turn_on(body, doc.mounts.lost_keys())
     if doc.houses is not None:
         doc.houses.write(body, edits, wanted)
+    if doc.moves_house:
+        # after what makes the list of the areas longer
+        for at, (old, new) in PL.put(body).items():
+            wanted[at] = wanted.get(at, (old,))[0], new
     if _GO in edits:
         wanted |= L.put(body, doc.camp_place.spot)
     skills = any(card.startswith(T.CARD) for card, _name in edits)
