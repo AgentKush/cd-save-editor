@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -325,6 +325,28 @@ def ridden(body: F.Body) -> list[tuple[str, tuple, F.Obj]]:
                     and x.int("_slotNo") is not None]
     count = Counter(card for card, _at, _x in out)
     return [x for x in out if count[x[0]] == 1]
+
+
+def played(body: F.Body, who: Collection[int]) -> dict[int, tuple]:
+    """Where these characters, who are companions of Kliff's, have the list of
+    what they wear. Who isn't with him yet, or is there in another way than
+    known, is left out."""
+    out: dict[int, tuple] = {}
+    twice: set[int] = set()
+    for nth, b in enumerate(body.blocks):
+        if b.type.name != BLOCK or LIST not in b.type.index:
+            continue
+        for i, m in enumerate(b.list(LIST)):
+            if m.type.name != "MercenarySaveData" \
+                    or (key := m.int("_characterKey")) not in who:
+                continue
+            things = m.list("_equipItemList")
+            slots = {x.int("_slotNo", 0) for x in things
+                     if x.type.name == "ItemSaveData" and x.has("_itemKey")}
+            if key in out or len(slots) != len(things):
+                twice.add(key)
+            out[key] = nth, LIST, i, "_equipItemList"
+    return {k: path for k, path in out.items() if k not in twice}
 
 
 def card_of(piece: str) -> tuple[str, int]:

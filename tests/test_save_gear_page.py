@@ -7,7 +7,9 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMenu
 
 from cdse.engine import save_editor as S
+from cdse.engine import save_look as K
 from cdse.gui.pages import save_editor_page as SP
+from cdse.gui.pages.save_editor_page import AddPicker
 from tests import save_editor_synthetic as Y
 from tests import test_save_look as L
 from tests.test_save_editor_bag_look import (  # noqa: F401 - fixtures
@@ -342,3 +344,128 @@ def test_a_swap_says_what_goes_to_the_storage(page):
     p._wear.click()
     assert "is on" in said(p) or "Sydmon Sword" in said(p)
     assert "no room for Sydmon Sword in your bag" in said(p)
+
+
+# ── an empty slot ──────────────────────────────────────────────────────
+
+#: that of the other ring
+EMPTY = 11
+
+
+def slot_of(p, slot: int):
+    return next(s for s in p._worn.ring.slots if s.place.slot == slot)
+
+
+def look_for(p, slot: int = EMPTY) -> None:
+    slot_of(p, slot).click()
+    spin()
+
+
+def shown(p) -> list[str]:
+    m = p._list.entries
+    return [SP._card_of(m.index(i).data(m.EntryRole).key)
+            for i in range(m.rowCount())]
+
+
+def test_an_empty_slot_shows_only_what_fits(page):
+    p = page()
+    everything = shown(p)
+    assert p._fits_row.isHidden() and p._add_for.isHidden()
+    look_for(p)
+    assert shown(p) == ["bag/1"] and slot_of(p, EMPTY).isChecked()
+    assert not p._fits_row.isHidden() and p._groups.isHidden()
+    assert not p._add_for.isHidden() and p._see_fits.isHidden()
+    assert not p._list.free()
+    # choosing one keeps the slot in sight, and a double click puts it on
+    p._list.setCurrentIndex(p._list.entries.index(0))
+    assert p._card() == "bag/1" and slot_of(p, EMPTY).isChecked()
+    p._list.doubleClicked.emit(p._list.entries.index(0))
+    assert p._doc.wearing(EMPTY).id == "bag/1"
+    assert p._doc.wearing(10).id == "worn/1"    # not that one's place
+    assert p._fits_row.isHidden() and p._card() == "bag/1"
+    assert "wear" in said(p)
+    p._doc.undo(f"bag/1|{S.PUT_ON}")
+    p._after_edit()
+    assert shown(p) == everything
+
+
+def test_all_there_is_comes_back(page):
+    p = page()
+    everything = shown(p)
+    for back in (p._show_all.click,
+                 lambda: slot_of(p, 0).click(),
+                 lambda: p._go_to("bag/2"),
+                 lambda: (p.show_kind("money"), p.show_kind("bag"))):
+        look_for(p)
+        assert shown(p) == ["bag/1"]
+        back()
+        spin()
+        assert shown(p) == everything and p._for is None
+        assert p._fits_row.isHidden() and not p._groups.isHidden()
+        assert not slot_of(p, EMPTY).isChecked()
+
+
+def test_nothing_that_fits_is_said(page):
+    p = page(bag=[Y.item(Y.OATS, 23, 40, 2)])
+    look_for(p)
+    assert not shown(p) and "fits here" in p._found.text()
+    assert not p._add_for.isHidden()
+    p._list.doubleClicked.emit(p._list.entries.index(0))
+    assert not p._doc.changes()
+
+
+def test_a_narrow_window_goes_to_the_bag_for_it(page):
+    p = page(NARROW)
+    p.show_kind("worn")
+    look_for(p)
+    assert not p._see_fits.isHidden() and not p._add_for.isHidden()
+    p._see_fits.click()
+    spin()
+    assert p._kind == "bag" and shown(p) == ["bag/1"]
+    p._list.setCurrentIndex(p._list.entries.index(0))
+    p._wear.click()
+    assert p._doc.wearing(EMPTY).id == "bag/1"
+    assert p._kind == "worn" and p._card() == "bag/1"
+
+
+def test_something_new_for_the_slot_is_worn_at_once(page):
+    p = page()
+    look_for(p)
+    p._add_for.click()
+    seen = []
+
+    def pick():
+        box = p.window().findChild(AddPicker)
+        if box is None or not box.isVisible():
+            QTimer.singleShot(50, pick)
+            return
+        rows = box.list.entries
+        seen.extend(rows.index(i).data(rows.EntryRole).key
+                    for i in range(rows.rowCount()))
+        box.search.setText("sword")
+        assert not rows.rowCount()          # it doesn't go there
+        box.search.setText("old ring")
+        box.accept()
+    QTimer.singleShot(50, pick)
+    wait(lambda: p._doc.changes())
+    assert seen and all(SP.G.goes_in(p._catalog, k, EMPTY) for k in seen)
+    it = p._doc.wearing(EMPTY)
+    assert it.added and it.key == Y.RING and p._card() == it.id
+    assert p._for is None and "added" in said(p)
+    p._wear.click()                         # and it comes off like any
+    assert not p._doc.item(it.id).worn and p._doc.wearing(EMPTY) is None
+
+
+def test_the_slot_of_the_arrows_has_no_list_of_its_own(page):
+    p = page()
+    slot_of(p, K.AMMO).click()
+    assert p._for is None and p._add_for.isHidden()
+
+
+def test_a_new_language_keeps_what_is_looked_for(page):
+    p = page()
+    look_for(p)
+    p.retranslate_ui()
+    spin()
+    assert shown(p) == ["bag/1"] and not p._fits_row.isHidden()
+    assert slot_of(p, EMPTY).isChecked()

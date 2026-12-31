@@ -44,7 +44,13 @@ import struct
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -61,6 +67,7 @@ from cdse.engine import quest_edits as QE
 from cdse.engine import quest_finish as Q
 from cdse.engine import save_alerts as A
 from cdse.engine import save_bag as B
+from cdse.engine import save_builds as V
 from cdse.engine import save_camp as C
 from cdse.engine import save_dyes as Y
 from cdse.engine import save_file as F
@@ -481,11 +488,16 @@ class AddPlan:
     warning: str = ""
 
 
+#: the slot in the bag of something new that was put on at once
+_NO_SLOT = -1
+
+
 @dataclass(frozen=True)
 class _Added:
     """An item that isn't in the save yet."""
 
     offer: I.Offer
+    #: in the bag or the storage, also while it is worn
     slot: int
     number: int
     count: int
@@ -624,6 +636,9 @@ class OpenSave:
         self._rare: set[str] = set()
         #: card id -> when it came into the bag
         self._since: dict[str, int] = {}
+        #: the set of gear that was put on last: for whom, and the changes
+        #: before and after it
+        self._last_set: tuple[int, tuple, tuple] | None = None
         #: item -> what ``save_storage.stores`` says of it
         self._goes: dict[int, tuple[bool, int, bool]] = {}
         _check_schema(body)
@@ -742,7 +757,16 @@ class OpenSave:
         #: The horses and other mounts, the same way, by
         #: :meth:`open_mounts`.
         self.mounts: H.MountEdits | None = None
-        #: what the character wears in the save
+        #: character -> the list of what they wear
+        self._wearers: dict[int, tuple] = {}
+        #: character -> where the bare hands are, if they are there, and the
+        #: slots taken where they wait
+        self._fists: dict[int, tuple] = {}
+        self._waiting = {
+            x.int("_slotNo", 0) for b in inventory.list("_inventorylist")
+            if b.int("_inventoryKey") == G.WAITING
+            for x in _items(b.list("_itemList"))}
+        #: what the characters wear in the save, without them
         self._worn = self._read_worn()
         #: and what the mounts and the companions wear
         self._ridden = self._read_ridden()
@@ -1042,7 +1066,7 @@ class OpenSave:
         if slots != self.bag_size:
             slots = check_value(self.bag_setting(), slots)
         for card, a in self._added.items():
-            if a.place == BAG and a.slot >= slots:
+            if a.place == BAG and a.slot >= slots and card not in self._on:
                 raise SaveProblem(tr("save.save.bag_new_past_end",
                                      item=self.item(card).title))
         for card, (slot, _instead, place) in self._off.items():
@@ -1068,7 +1092,8 @@ class OpenSave:
     def _taken_in(self, place: int) -> set[int]:
         """The slots that are taken with the changes."""
         return self._kept_in(place, self._stored) | {
-            a.slot for a in self._added.values() if a.place == place}
+            a.slot for c, a in self._added.items()
+            if a.place == place and c not in self._on}
 
     def _kept_in(self, place: int, moves: dict[str, int]) -> set[int]:
         """The same without what is added; ``moves`` are the things that go
@@ -1076,7 +1101,8 @@ class OpenSave:
         off = {slot for slot, _i, to in self._off.values() if to == place}
         if place == STORAGE:
             return self._chest_taken - {
-                self._slots[c] for c in self._gone if c.startswith("store/")
+                self._slots[c] for c in (*self._gone, *self._on)
+                if c.startswith("store/")
             } | set(moves.values()) | off
         if place != BAG:
             return off | {slot for c, slot in self._shown_slots.items()
@@ -1092,6 +1118,8 @@ class OpenSave:
         the bag has no room for it."""
         if card in self._off:
             return self._off[card][2]
+        if card in self._added:
+            return self._added[card].place
         if card.startswith(ON_SOMEBODY):
             return K.look(self._catalog, self._in_save(card).key).home
         return self._in_save(card).only_shown or (
@@ -1373,8 +1401,8 @@ class OpenSave:
         place = self._home(card)
         slot = self._slots[card] if card in self._slots \
             else self._shown_slots[card]
-        other = next((c for c, a in self._added.items()
-                      if a.place == place and a.slot == slot), None)
+        other = next((c for c, a in self._added.items() if a.place == place
+                      and a.slot == slot and c not in self._on), None)
         if other is None:
             other = next((c for c, n in self._stored.items() if n == slot),
                          None) if place == STORAGE else next(
@@ -1504,12 +1532,25 @@ class OpenSave:
 
     @property
     def worn(self) -> tuple[SavedItem, ...]:
-        """What the character wears with the changes."""
+        """What the characters wear with the changes. Where, is a spot of
+        ``save_gear``."""
         return (*(self._edited(it) for it in self._worn
                   if it.id not in self._gone and it.id not in self._off),
                 *(self._edited(it) for it in (
-                    *self._bag, *self.special_was, *self.key_items_was)
-                  if it.id in self._on))
+                    *self._bag, *self._chest, *self.special_was,
+                    *self.key_items_was) if it.id in self._on),
+                *(self._new(c) for c in self._added if c in self._on))
+
+    @property
+    def wearers(self) -> tuple[int, ...]:
+        """The characters whose gear the save has: Kliff, and the others once
+        they are with him."""
+        return tuple(self._wearers)
+
+    def worn_by(self, who: int, was: bool = False) -> list[SavedItem]:
+        """What one of them wears, with the changes or as it ``was``."""
+        return [it for it in (self._worn if was else self.worn)
+                if G.who_of(it.worn_at) == who]
 
     def wearing(self, slot: int) -> SavedItem | None:
         """What is worn in this slot with the changes."""
@@ -1524,27 +1565,32 @@ class OpenSave:
         x = _thing(self._body, self._at.get(card) or self._held_at[card])
         return x.int("_itemNo")
 
-    def wear_slots(self, card: str) -> tuple[int, ...]:
-        """The slots that something can be put on in, those with
-        nothing in them first."""
+    def wear_slots(self, card: str, who: int = G.KLIFF,
+                   but: Collection[int] = ()) -> tuple[int, ...]:
+        """The slots of this character that something can be put on in, those
+        with nothing in them first. What is worn in the slots ``but`` is in
+        nobody's way."""
         if card in self._off:
-            return (self._in_save(card).worn_at,)
-        if self.why_not_wear(card):
+            at = self._in_save(card).worn_at
+            return (at,) if G.who_of(at) == who else ()
+        if self.why_not_wear(card, who, but):
             return ()
-        got = [s for s in G.fit(self._catalog, self._in_save(card).key).slots
-               if not self._why_not_slot(card, s)]
+        got = [s for s in G.fit(self._catalog, self.item(card).key, who).slots
+               if not self._why_not_slot(card, s, but)]
         return tuple(sorted(got, key=lambda s: self.wearing(s) is not None))
 
-    def why_not_wear(self, card: str) -> str:
-        """Why something in the bag, a special good or a key item can't be
-        put on, or ""."""
-        if card in self._added:
-            return tr("save.save.wear_is_new")
+    def why_not_wear(self, card: str, who: int = G.KLIFF,
+                     but: Collection[int] = ()) -> str:
+        """Why something new, in the bag or in the storage, a special good
+        or a key item can't be put on by this character, or ""."""
         if card in self._off:
-            return ""
-        it = self._in_save(card)
+            at = self._in_save(card).worn_at
+            return "" if G.who_of(at) == who else tr(
+                "save.save.wear_save_first", who=G.NAMES[G.who_of(at)])
+        new = card in self._added
+        it = self.item(card) if new else self._in_save(card)
         if it is None or card in self._stored or card in self._gone \
-                or card.startswith(("store/", *ON_SOMEBODY)):
+                or card.startswith(ON_SOMEBODY):
             return tr("save.save.not_there_now")
         if self._catalog is None:
             return tr("save.save.item_no_game_folder")
@@ -1553,26 +1599,28 @@ class OpenSave:
             return why
         if self._catalog.entry(ITEMS, it.key) is None:
             return self._why_unknown()
-        got = G.fit(self._catalog, it.key)
+        got = G.fit(self._catalog, it.key, who)
         if got.why:
             return got.why
         if it.count != 1:
-            return tr("save.save.wear_no_slot")
-        if self._one_of_two(card):
+            return tr("save.save.wear_stack", n=f"{it.count:,}")
+        if not new and self._one_of_two(card):
             return tr("save.save.item_twin")
         if why := self._why_with_quests(card):
             return why
-        whys = [self._why_not_slot(card, s) for s in got.slots]
+        whys = [self._why_not_slot(card, s, but) for s in got.slots]
         return whys[0] if all(whys) else ""
 
-    def _why_not_slot(self, card: str, slot: int) -> str:
+    def _why_not_slot(self, card: str, slot: int,
+                      but: Collection[int] = ()) -> str:
         """Why nothing can be put on in this slot, or ""."""
-        for it in self.worn:
+        for it in self.worn_by(G.who_of(slot)):
             if it.worn_at == slot and it.id not in self._on \
                     and (why := self._why_stays_on(it)):
                 return tr("save.save.wear_stays_on", item=it.title, why=why)
             if it.worn_at != slot and it.id != card \
-                    and slot in G.takes_too(self._catalog, it.key):
+                    and it.worn_at not in but and slot in G.takes_too(
+                        self._catalog, it.key, it.worn_at):
                 return tr("save.save.wear_slot_taken", item=it.title)
         return ""
 
@@ -1645,17 +1693,20 @@ class OpenSave:
             and self._home(card) in (BAG, STORAGE, *_SHOWN) \
             and not self._one_of_two(card)
 
-    def wear(self, card: str, slot: int | None = None) -> None:
+    def wear(self, card: str, slot: int | None = None, who: int = G.KLIFF
+             ) -> None:
         """Put something on. What is worn in the slot goes where that was,
-        or where else the game puts it. Without ``slot`` it is the first that
-        :meth:`wear_slots` gives. Raises :class:`SaveProblem`."""
-        if why := self.why_not_wear(card):
+        or where else the game puts it. Without ``slot`` it is the first of
+        this character's that :meth:`wear_slots` gives. Raises
+        :class:`SaveProblem`."""
+        who = who if slot is None else G.who_of(slot)
+        if why := self.why_not_wear(card, who):
             raise SaveProblem(why)
-        slots = self.wear_slots(card)
+        slots = self.wear_slots(card, who)
         slot = slots[0] if slot is None else slot
         if slot not in slots:
             raise SaveProblem(self._why_not_slot(card, slot)
-                              or tr("save.save.wear_no_slot"))
+                              or G.no_slot(who))
         with self._all_or_nothing():
             if card in self._off:
                 self._put_back_on(card)
@@ -1672,7 +1723,7 @@ class OpenSave:
         """Where what is worn goes when ``card`` takes its place: to the
         slot of that, unless the bag of the game doesn't have it."""
         home, slot = self._home(card), (self._slots | self._shown_slots)[card]
-        if self._home(was) == home and (
+        if self._home(was) == home and slot != _NO_SLOT and (
                 home != BAG or slot < (self._bag_size() or 0)):
             return slot, card, home
         slot, home = self._slot_off(was)
@@ -1695,7 +1746,26 @@ class OpenSave:
         for c in [c for c, (_n, instead, _to) in self._off.items()
                   if instead == card]:
             del self._off[c]
-        self._make_way(card)
+        if (a := self._added.get(card)) is None:
+            if card.startswith("store/") \
+                    and (why := self._why_not_again(card)):
+                raise SaveProblem(why)
+            self._make_way(card)
+        elif a.slot == _NO_SLOT or a.slot in self._taken_in(a.place) \
+                or a.slot >= (
+                self.storage_fills if a.place == STORAGE
+                else self._bag_size()):
+            # it was worn, so something else could have its slot
+            place, free = a.place, self._first_free(a.place)
+            if free is None and place == BAG and self._stores(a.offer.key)[0]:
+                place = STORAGE
+                with contextlib.suppress(SaveProblem):
+                    free = self._free_slot(STORAGE)
+            if free is None:
+                raise SaveProblem(tr("save.save.move_back_no_slot",
+                                     item=self.item(card).title))
+            self._added[card] = replace(a, slot=free, place=place)
+            self._slots[card] = free
         del self._on[card]
 
     def _put_back_on(self, card: str) -> None:
@@ -1742,7 +1812,7 @@ class OpenSave:
                 self._put_back_on(old)
             return
         if why := self.mounts.fits(card, slot).get(
-                key, tr("save.save.wear_no_slot")):
+                key, tr("save.save.not_there_now")):
             raise SaveProblem(why)
         with self._all_or_nothing():
             if (card, name) not in self._edits:
@@ -1798,7 +1868,7 @@ class OpenSave:
         for it in self.worn:
             if it.id in self._on:
                 continue
-            too = G.takes_too(self._catalog, it.key)
+            too = G.takes_too(self._catalog, it.key, it.worn_at)
             if any(s in too for s in self._on.values()):
                 raise SaveProblem(tr("save.save.wear_slot_taken",
                                      item=it.title))
@@ -1848,6 +1918,12 @@ class OpenSave:
                 for x in block.list("_questStateList"))
         except (F.UnknownSave, LookupError, AttributeError, TypeError):
             return False
+
+    def read_ahead(self) -> None:
+        """Read what the window would stop for when it asks for it."""
+        _ = self._camp_was
+        if self._catalog is not None:
+            R.read(self._catalog)
 
     def danger(self, cancelled: Callable[[], bool] = lambda: False) -> str:
         """Why the save may not be loaded in the game as it is, or "": quests
@@ -2006,20 +2082,85 @@ class OpenSave:
     def _read_worn(self) -> tuple[SavedItem, ...]:
         block, gear = next((i, b) for i, b in enumerate(self._body.blocks)
                            if b.type.name == "EquipmentSaveData")
-        held = [(x, (block, "_list", j))
-                for j, e in enumerate(gear.list("_list"))
-                for x in _items((e.raw("_item"),))]
-        self._held_at |= {f"worn/{i}": at
-                          for i, (_x, at) in enumerate(held)}
-        return tuple(SavedItem(
-            f"worn/{i}", x.int("_itemKey"), self._title(x),
-            x.int("_stackCount", 1), x.int("_enchantLevel", 0),
-            worn=True, note=tr("save.save.item_worn"),
-            worn_at=x.int("_slotNo", 0), **_extras(x))
-            for i, (x, _at) in enumerate(held))
+        held = {G.KLIFF: [(x, (block, "_list", j))
+                          for j, e in enumerate(gear.list("_list"))
+                          for x in _items((e.raw("_item"),))]}
+        self._wearers = {G.KLIFF: (block, "_list")}
+        for who, path in H.played(self._body, (G.DAMIANE, G.OONGKA)).items():
+            self._wearers[who] = path
+            held[who] = [(x, (*path, j)) for j, x in enumerate(
+                _part_at(self._body, path[:-1]).list(path[-1]))]
+        out = []
+        for who, things in held.items():
+            fists = next((at for x, at in things
+                          if x.int("_itemKey") == G.FISTS[who]), None) \
+                or self._waiting_fists(who)
+            if fists is not None:
+                self._fists[who] = fists
+            for i, (x, at) in enumerate(things):
+                card = f"worn/{i + (who > G.KLIFF) * who * 1000}"
+                self._held_at[card] = at
+                if at != fists:
+                    out.append(replace(
+                        self._refines(card, x), worn=True,
+                        worn_at=G.spot(who, x.int("_slotNo", 0))))
+        return tuple(out)
+
+    def _waiting_fists(self, who: int) -> tuple | None:
+        """Where the bare hands wait while there is a two-handed weapon."""
+        block, bags = self._path[:2]
+        return next((
+            (block, bags, i, self._path[-1], j) for i, b in enumerate(
+                self._body.blocks[block].list(bags))
+            if b.int("_inventoryKey") == G.WAITING
+            for j, x in enumerate(b.list("_itemList"))
+            if x.type.name == "ItemSaveData"
+            and x.int("_itemKey") == G.FISTS[who]), None)
+
+    def _bare_hands(self) -> list[tuple[tuple, int, int]]:
+        """Where the bare hands are that go elsewhere with the changes, with
+        the place they go to and the slot there. The game always has either
+        them or a two-handed weapon on a character."""
+        out, taken = [], set(self._waiting)
+        for who, at in self._fists.items():
+            slot = G.spot(who, G.TWO_HANDS)
+            armed = self.wearing(slot) is not None
+            if armed != (at[0] != self._path[0]):
+                continue
+            if not armed:
+                out.append((at, WORN, slot))
+                continue
+            size = (I.room_of(self._catalog, G.WAITING) or (0, 0))[1]
+            free = next((n for n in range(size) if n not in taken), None)
+            if free is None:
+                raise SaveProblem(tr("save.save.off_not_in_bag"))
+            taken.add(free)
+            out.append((at, G.WAITING, free))
+        return out
+
+    def _refines(self, card: str, x: F.Obj) -> SavedItem:
+        """Something worn, of which only the refine level can be changed."""
+        key, level = x.int("_itemKey"), x.int("_enchantLevel", 0)
+        rule = I.rule(self._catalog, key, self.dlc_access(*I.DLC_TABLES)
+                      if I.needs_dlc(self._catalog, key) else None)
+        note = rule.note
+        if note and self._catalog is not None \
+                and self._catalog.entry(ITEMS, key) is None \
+                and not I.needs_dlc(self._catalog, key):
+            note = self._why_unknown()
+        elif not note and self._one_of_two(card):
+            note = tr("save.save.item_twin")
+        elif not note and x.int("_itemNo") in self._numbers_in_quick:
+            note = tr("save.save.item_in_quick_slot")
+        settings = () if note or not rule.refine else (Setting(
+            REFINE, tr("save.save.refine_level"), level, level, 0,
+            max(rule.refine, level)),)
+        return SavedItem(card, key, self._title(x), x.int("_stackCount", 1),
+                         level, settings=settings, note=note, **_extras(x))
 
     def _read_ridden(self) -> tuple[SavedItem, ...]:
-        got = H.ridden(self._body)
+        played = {path[:-1] for path in self._wearers.values()}
+        got = [x for x in H.ridden(self._body) if x[1][:3] not in played]
         self._held_at |= {card: at for card, at, _x in got}
         return tuple(SavedItem(
             card, x.int("_itemKey"), self._title(x), x.int("_stackCount", 1),
@@ -2090,7 +2231,7 @@ class OpenSave:
                and it.id not in self._on]
         got += self._off_in(BAG)
         got += [self._new(card) for card, a in self._added.items()
-                if a.place == BAG]
+                if a.place == BAG and card not in self._on]
         return tuple(sorted(got, key=lambda it: self.slot_of(it.id)))
 
     @property
@@ -2098,11 +2239,11 @@ class OpenSave:
         """The same of the Private Storage, with what the player moves
         there."""
         got = [self._edited(it) for it in self._chest
-               if it.id not in self._gone]
+               if it.id not in self._gone and it.id not in self._on]
         got += [self._edited(it) for it in self._bag if it.id in self._stored]
         got += self._off_in(STORAGE)
         got += [self._new(card) for card, a in self._added.items()
-                if a.place == STORAGE]
+                if a.place == STORAGE and card not in self._on]
         return tuple(sorted(got, key=lambda it: self.slot_of(it.id)))
 
     @property
@@ -2237,7 +2378,7 @@ class OpenSave:
                       key=lambda g: -g[1])[:3]
 
     def _new(self, card: str) -> SavedItem:
-        """An added item as one of the bag's."""
+        """An added item as one of the bag's, or worn."""
         a = self._added[card]
         s = self._choice(a.offer, a.count, a.level)
         return SavedItem(card, a.offer.key,
@@ -2246,8 +2387,10 @@ class OpenSave:
                          if s else (), added=True,
                          about=self._held(a.offer) if X.of_offer(a.offer)
                          == self._new_has(a.offer) else "",
-                         stored=a.place == STORAGE,
-                         new=True, sockets=X.of_offer(a.offer))
+                         stored=a.place == STORAGE and card not in self._on,
+                         worn=card in self._on, worn_at=self._on.get(card),
+                         new=card not in self._on,
+                         sockets=X.of_offer(a.offer))
 
     def _new_has(self, offer: I.Offer) -> tuple[int, ...]:
         """What the game puts in the sockets of a new one."""
@@ -2284,13 +2427,13 @@ class OpenSave:
             it = replace(it, stored=True, moved=True)
         elif it.id in self._on:
             it = replace(it, worn=True, worn_at=self._on[it.id],
-                         only_shown=0)
+                         only_shown=0, stored=False)
         elif it.id in self._off:
             home = self._home(it.id)
             it = replace(it, worn=False, worn_at=None,
                          stored=home == STORAGE, note=tr(
-                "save.save.item_only_shown" if home in _SHOWN else
-                "save.save.item_taken_off"),
+                "save.save.item_only_shown") if home in _SHOWN else
+                "" if it.settings else tr("save.save.item_taken_off"),
                 only_shown=home if home in _SHOWN else 0)
         if not mine:
             return it
@@ -2440,7 +2583,7 @@ class OpenSave:
                 text = tr("save.save.change_stock", item=s.label,
                           before=f"{s.original:,}", after=f"{s.value:,}")
             else:
-                stored = self._place(card) == STORAGE
+                stored = self.item(card).stored
                 text = tr({
                     (COUNT, False): "save.save.change_count",
                     (COUNT, True): "save.save.change_count_stored",
@@ -2569,9 +2712,11 @@ class OpenSave:
 
     def no_room(self, place: int = BAG) -> str:
         """Why the bag or the storage takes nothing new, only more on a
-        stack it has, or "". Raises :class:`MakerError`."""
+        stack it has, or "". What is put on at once (WORN) needs no slot.
+        Raises :class:`MakerError`."""
         try:
-            self._free_slot(place)
+            if place != WORN:
+                self._free_slot(place)
             self._free_number()
         except SaveProblem as e:
             return str(e)
@@ -2611,7 +2756,8 @@ class OpenSave:
                 offer, [it for it in self._things(place) if it.key == key],
                 place)) is not None:
             return more
-        self._free_slot(place)
+        if place != WORN:
+            self._free_slot(place)
         self._free_number()
         note = " ".join(filter(None, (offer.origin, self._held(offer))))
         if offer.dlc:
@@ -2736,6 +2882,165 @@ class OpenSave:
             place)
         self._slots[card] = self._added[card].slot
         return card
+
+    def add_worn(self, key: int, value: int | None, slot: int) -> str:
+        """Add the item ``key`` and put it on in this slot, also when the bag
+        has no room for it. ``value`` is as for :meth:`add`. What is worn
+        there goes to the bag, or to the storage. Returns its card. Raises
+        :class:`SaveProblem` or :class:`BadValue`."""
+        p = self.plan(key, WORN)
+        offer = I.offers(self._catalog).items[key]
+        if offer.stack != 1:
+            raise SaveProblem(G.no_slot(G.who_of(slot)))
+        if p.setting is not None:
+            value = check_value(p.setting, p.setting.value
+                                if value is None else value)
+        with self._all_or_nothing():
+            self._made += 1
+            card = f"new/{self._made}"
+            self._added[card] = _Added(
+                offer, _NO_SLOT, self._free_number(), 1,
+                value if offer.refine else offer.level)
+            self._slots[card] = _NO_SLOT
+            self.wear(card, slot)
+        return card
+
+    # -- sets of gear ---------------------------------------------------
+
+    def look_at_build(self, build: V.Build, who: int = G.KLIFF
+                      ) -> list[V.Outcome]:
+        """What comes of each piece of a set for this character: the player's
+        own is taken where there is one, the most refined first. The slots
+        are spots of ``save_gear``. Needs what :meth:`read_offers` reads."""
+        now = self.changes_now()
+        try:
+            self._last_set_off(who)
+            return self._look_at_build(build, who)
+        finally:
+            self.bring_back(now)
+
+    def _last_set_off(self, who: int) -> None:
+        """Take back the set that was put on last, if nothing was changed
+        since: another one takes its place, and what was new in it is of no
+        use."""
+        if self._last_set is not None and self._last_set[0] == who \
+                and self._last_set[2] == self.changes_now():
+            self.bring_back(self._last_set[1])
+
+    def _look_at_build(self, build: V.Build, who: int) -> list[V.Outcome]:
+        whys = self.read_offers(WORN)
+        used: set[str] = set()
+        out = []
+        pieces = self._where_worn(
+            replace(p, slot=G.spot(who, p.slot)) for p in build.pieces)
+        # these come off, with all that they take
+        but = {p.slot for p in pieces}
+        for p in pieces:
+            now = self.wearing(p.slot)
+            if now is not None and now.key == p.key:
+                out.append(V.Outcome(p, V.WORN, card=now.id))
+                used.add(now.id)
+                continue
+            own = [it for it in (*self.bag, *self.storage, *self.special,
+                                 *self.key_items)
+                   if it.key == p.key and it.id not in used
+                   and p.slot in self.wear_slots(it.id, who, but)]
+            if own:
+                best = max(own, key=lambda it: it.refine)
+                used.add(best.id)
+                out.append(V.Outcome(p, V.HAS, card=best.id))
+                continue
+            why = whys.get(p.key, "") if p.key in whys \
+                else tr("save.save.add_no_such_item")
+            why = why or self._why_not_slot("", p.slot, but)
+            out.append(V.Outcome(p, V.NOT if why else V.NEW, why))
+        return out
+
+    def _where_worn(self, pieces: Iterable[V.Piece]) -> list[V.Piece]:
+        """The pieces of a set, with two earrings or two rings the other way
+        round when that is how the player wears one of them."""
+        out = {p.slot: p for p in pieces}
+        who = next((G.who_of(at) for at in out), G.KLIFF)
+        for a, b in ((G.spot(who, a), G.spot(who, b)) for a, b in (
+                (V.EARRING, V.EARRING_2), (V.RING, V.RING_2))):
+            def right(at: int, p: V.Piece | None) -> bool:
+                now = self.wearing(at)
+                return p is not None and now is not None and now.key == p.key
+            one, two = out.get(a), out.get(b)
+            if right(a, two) + right(b, one) > right(a, one) + right(b, two):
+                for at, p in ((a, two), (b, one)):
+                    out.pop(at, None)
+                    if p is not None:
+                        out[at] = replace(p, slot=at)
+        return [out[at] for at in sorted(out)]
+
+    def load_build(self, build: V.Build, refine: bool = True,
+                   gear: bool = True, who: int = G.KLIFF) -> list[V.Outcome]:
+        """Have this character put on all of a set that can be. ``refine``
+        gives each piece its highest refine level, and ``gear`` the abyss gear
+        of the set. What was worn goes to the bag, or to the storage. What
+        comes back is each piece that isn't as asked, and why."""
+        self._last_set_off(who)
+        was, left = self.changes_now(), []
+
+        def clears(o: V.Outcome) -> bool:
+            """Whether other slots are free once this is on."""
+            now = self.wearing(o.piece.slot)
+            return now is not None and bool(G.takes_too(
+                self._catalog, now.key, now.worn_at))
+        for o in sorted(self._look_at_build(build, who), key=clears,
+                        reverse=True):
+            p, card = o.piece, o.card
+            if o.state == V.NOT:
+                left.append(o)
+                continue
+            try:
+                if o.state == V.NEW:
+                    most = self.plan(p.key, WORN).setting
+                    card = self.add_worn(
+                        p.key, most.hi if refine and most is not None
+                        else None, p.slot)
+                elif o.state == V.HAS:
+                    self.wear(card, p.slot)
+            except SaveProblem as e:
+                left.append(replace(o, state=V.NOT, why=str(e)))
+                continue
+            whys = self._make_like(card, p, refine, gear)
+            if whys:
+                left.append(replace(o, card=card, why=" ".join(whys)))
+        self._last_set = who, was, self.changes_now()
+        return left
+
+    def _make_like(self, card: str, p: V.Piece, refine: bool, gear: bool
+                   ) -> list[str]:
+        """Refine something worn and fill its sockets as a set has it. What
+        comes back says what couldn't be."""
+        whys = []
+        for s in self.item(card).settings:
+            if refine and s.name == REFINE and s.value < s.hi:
+                self.set(card, REFINE, s.hi)
+        if gear and p.gear:
+            can = self.for_sockets(card)
+            whys += dict.fromkeys(filter(None, (can.get(k, tr(
+                "save.save.socket_unfit", item=self.item(card).title,
+                gear=self._catalog.item_title(k))) for k in p.gear)))
+            held = [k for k in p.gear if can.get(k) == ""]
+            held = held[:self.most_sockets(card)]
+            now = self.item(card).sockets
+            # what else is in there stays as far as there is room
+            more = Counter(filter(None, now)) - Counter(held)
+            held += [k for k in dict.fromkeys(now) if k
+                     for _n in range(more[k])]
+            held = held[:max(len(now), len(p.gear))]
+            held += [0] * (len(now) - len(held))
+            if Counter(held) == Counter(now):
+                held = list(now)            # only in another order
+            try:
+                if tuple(held) != now:
+                    self.set_sockets(card, tuple(held))
+            except SaveProblem as e:
+                whys.append(str(e))
+        return whys
 
     # -- dyes -----------------------------------------------------------
 
@@ -2933,14 +3238,23 @@ class OpenSave:
                 k in known and known[k].dlc for k in held))
 
     def _into_bag(self, card: str, key: int, n: int) -> None:
-        """Put abyss gear that comes out of a socket of ``card`` in the bag.
-        Raises :class:`SaveProblem` when it can't be, so that nothing gets
-        lost."""
+        """Put abyss gear that comes out of a socket of ``card`` in the bag,
+        or in the storage when the bag is full. Raises :class:`SaveProblem`
+        when it can't be, so that nothing gets lost."""
         try:
             while n > 0:
-                setting = self.plan(key).setting
+                place = BAG
+                try:
+                    setting = self.plan(key).setting
+                except SaveProblem as e:
+                    place = STORAGE
+                    try:
+                        setting = self.plan(key, place).setting
+                    except SaveProblem:
+                        raise e from None
                 some = min(n, setting.hi) if setting is not None else 1
-                stack = self.add(key, some if setting is not None else None)
+                stack = self.add(key, some if setting is not None else None,
+                                 place)
                 at = card, key, stack
                 self._came_out[at] = self._came_out.get(at, 0) + some
                 n -= some
@@ -3029,6 +3343,10 @@ class OpenSave:
         elif name == ADDED:
             with self._all_or_nothing():
                 self._back_in_sockets(card)
+                for c in [c for c, (_n, instead, _to) in self._off.items()
+                          if instead == card]:
+                    del self._off[c]        # that is worn again
+                self._on.pop(card, None)
                 self._added.pop(card, None)
                 self._slots.pop(card, None)
         elif name == SOCKETS:
@@ -3182,6 +3500,10 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
     body = F.parse(F.decode(doc._raw))
     plan = doc.journal.plan() if doc.journal is not None else Q.Finish()
     moves = doc._moves()
+    puts_on = {doc._added[c].number: slot for c, slot in doc._on.items()
+               if c in doc._added}
+    added = [replace(a, place=WORN, slot=puts_on[a.number])
+             if a.number in puts_on else a for a in added]
     if plan.added:
         edits, added = doc._with_handed(edits, added, plan, moves)
     wanted = {}
@@ -3191,9 +3513,10 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         *((doc._at[c], STORAGE, slot) for c, slot in moves.items()),
         *((doc._at.get(c) or doc._held_at[c], None, 0) for c in doc._gone),
         *((doc._at.get(c) or doc._held_at[c], WORN, slot)
-          for c, slot in doc._on.items()),
+          for c, slot in doc._on.items() if c not in doc._added),
         *((doc._held_at[c], to, slot)
-          for c, (slot, _i, to) in doc._off.items()))]
+          for c, (slot, _i, to) in doc._off.items()),
+        *doc._bare_hands())]
     gone = {x.path for x in leaving}        # these go as a whole
     for (card, name), value in edits.items():
         if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD)) \
@@ -3218,8 +3541,9 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
                        for at, old, new in Y.put(body.types, x, dict(value))
                        if path not in gone}
             continue
-        block, bags, nth, items, i = doc._at[card]
-        x = body.blocks[block].list(bags)[nth].list(items)[i]
+        path = doc._at.get(card) or doc._held_at[card]
+        x = _thing(body, path)
+        inside = () if x is _part_at(body, path) else ("_item",)
         stored = "_enchantLevel" if name == REFINE else "_stackCount"
         at = x.type.index[stored]
         old = x.values[at]
@@ -3227,9 +3551,8 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         new = None if name == REFINE and not value \
             else x.bytes_for(stored, value)
         x.values[at] = new
-        if card not in moves and card not in doc._on:
-            # else that goes with the whole thing
-            wanted[(*doc._at[card], stored)] = (old, new)
+        if path not in gone:                # else it goes with the thing
+            wanted[(*path, *inside, stored)] = old, new
     if _ALL_SEEN in edits:
         for path in doc._marked:
             block, bags, nth, items, i = path
@@ -3311,21 +3634,24 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
     ``seen`` leaves the "!" off what is new. What comes back are the
     differences there must be."""
     out: dict[tuple, tuple] = {}
-    gear = next(i for i, b in enumerate(body.blocks)
-                if b.type.name == "EquipmentSaveData")
     block, bags = doc._path[:2]
-    paths = {BAG: doc._path, STORAGE: doc._chest_path, WORN: (gear, "_list"),
+    paths = {BAG: doc._path, STORAGE: doc._chest_path,
              **{kind: next(((block, bags, i, doc._path[-1]) for i, b in
                             enumerate(body.blocks[block].list(bags))
                             if b.int("_inventoryKey") == kind), None)
-                for kind in _SHOWN}}
+                for kind in (*_SHOWN, G.WAITING)}}
+
+    def path_of(place: int, slot: int) -> tuple:
+        path = doc._wearers.get(G.who_of(slot)) if place == WORN \
+            else paths[place]
+        if path is None:
+            raise F.UnknownSave("there is no such inventory")
+        return path
     lists: dict[tuple, list[F.Obj]] = {
         x.path[:-1]: None for x in leaving}
-    for place in {BAG, *(a.place for a in added),
-                  *(x.to for x in leaving if x.to is not None)}:
-        if paths[place] is None:
-            raise F.UnknownSave("there is no such inventory")
-        lists[paths[place]] = None
+    for path in (doc._path, *(path_of(a.place, a.slot) for a in added), *(
+            path_of(x.to, x.slot) for x in leaving if x.to is not None)):
+        lists[path] = None
     for path in lists:
         holder, items = body.blocks[path[0]], path[-1]
         if len(path) > 2:
@@ -3334,6 +3660,11 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
             new = holder.values[holder.type.index[items]] = F.ObjList([])
             out[path] = None, new
         lists[path] = holder.raw(items).items
+
+    def worn_piece(slot: int, thing: F.Obj) -> F.Obj:
+        """It as the list of who wears it has it."""
+        return G.new_piece(body.types, thing) \
+            if G.who_of(slot) == G.KLIFF else thing
     numbers = I.used_numbers(body) if added else set()
     put: list[tuple[int, int, F.Obj]] = []
     touched: set[tuple[int, int]] = set()
@@ -3346,8 +3677,8 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
             touched.add((thing.int("_itemNo"), thing.int("_itemKey")))
         if x.to is not None:
             thing.values[thing.type.index["_slotNo"]] = thing.bytes_for(
-                "_slotNo", x.slot)
-            put.append((x.to, x.slot, G.new_piece(body.types, thing)
+                "_slotNo", G.slot_of(x.slot) if x.to == WORN else x.slot)
+            put.append((x.to, x.slot, worn_piece(x.slot, thing)
                         if x.to == WORN else thing))
     gone = {id(part) for part in parts}
     for things in lists.values():
@@ -3357,13 +3688,16 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
             raise F.UnknownSave("a new item's number is taken")
         numbers.add(a.number)
         x = I.new_item(
-            body.types, a.offer, number=a.number, slot=a.slot, count=a.count,
-            level=a.level, when=doc._about.when)
-        if seen:
+            body.types, a.offer, number=a.number,
+            slot=G.slot_of(a.slot) if a.place == WORN else a.slot,
+            count=a.count, level=a.level, when=doc._about.when)
+        if seen or a.place == WORN:
             x.values[x.type.index["_isNewMark"]] = None
-        put.append((a.place, a.slot, x))
+        put.append((a.place, a.slot, worn_piece(a.slot, x)
+                    if a.place == WORN else x))
     for place, slot, x in put:
-        things = lists[paths[place]]
+        things = lists[path_of(place, slot)]
+        slot = G.slot_of(slot) if place == WORN else slot
         slots = [_slot_in(y) for y in things]
         known = [n for n in slots if n is not None]
         if slot in known or place == STORAGE and slot >= doc.storage_fills:
@@ -3379,7 +3713,19 @@ def _put_things(doc: OpenSave, body: F.Body, added: list[_Added],
         if path not in out:                 # else the whole list is new
             out |= {(*path, i, F.NEW): (None, x)
                     for i, x in enumerate(things) if id(x) in mine}
-    return out | G.empty_quick_slots(body.blocks[gear], gear, touched)
+    for who, path in doc._wearers.items():
+        of = _part_at(body, path[:-1]) if len(path) > 2 \
+            else body.blocks[path[0]]
+        if who != G.KLIFF and lists.get(path) == [] and path not in out:
+            # no companion in a save has a list with nothing in it
+            for k in [k for k in out if k[:len(path)] == path]:
+                del out[k]
+            of.values[of.type.index[path[-1]]] = None
+            out[path] = _part_at(doc._body, path[:-1]).raw(path[-1]), None
+        out |= G.empty_quick_slots(
+            of, path[:-1], "_useItemSaveList" if who == G.KLIFF
+            else "_useItemReserveSlotSaveList", touched)
+    return out
 
 
 def _slot_in(x: F.Obj) -> int | None:

@@ -475,7 +475,8 @@ def test_a_real_save_is_written(cat, slot, tmp_path, monkeypatch):  # noqa: F811
     done, _ = S.save(doc)
     for no, held in wanted.items():
         x = next(x for b in done._body.blocks if b.type.name in (
-            "InventorySaveData", "EquipmentSaveData")
-            for x in S._items(S._own(b)) if x.int("_itemNo") == no)
+            "InventorySaveData", "EquipmentSaveData", "MercenaryClanSaveData")
+            for x in b.walk() if x.type.name == "ItemSaveData"
+            and x.int("_itemNo") == no)
         assert tuple(k for k, _w in inside(x)[:len(held)]) == held
         assert x.int("_validSocketCount") == len(held)

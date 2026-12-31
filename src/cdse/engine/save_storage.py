@@ -143,13 +143,19 @@ class _Tables:
 _tables: WeakKeyDictionary[Catalog, _Tables] = WeakKeyDictionary()
 
 
+def read(catalog: Catalog) -> _Tables:
+    """What this needs of the game, which takes a moment the first time."""
+    if (of := _tables.get(catalog)) is None:
+        of = _tables[catalog] = _Tables(catalog)
+    return of
+
+
 def _is_free(catalog: Catalog, key: int, dlc: bool, r: dict[str, Any]
              ) -> bool:
     """Whether nothing in the game may want this in the bag: no condition
     names it or asks for its group, and no quest and no special mount has to
     do with it."""
-    if (of := _tables.get(catalog)) is None:
-        of = _tables[catalog] = _Tables(catalog)
+    of = read(catalog)
     if key in I.LEFT_ALONE or r["_categoryInfo"] in _AT_HAND \
             or r["_itemType"] in _AT_HAND_TYPES \
             or of.asked_for is None or key in of.asked_for:

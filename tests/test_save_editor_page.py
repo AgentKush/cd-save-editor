@@ -361,8 +361,9 @@ def test_search_and_what_cannot_be_changed(opened, place):
     click(p._kind_buttons["worn"])
     assert p._kind_buttons["worn"].text() == "Worn gear (1)"
     p._take_first()
-    assert "The numbers of worn gear can't be changed" in texts(p)
-    assert p._editor.field(D.ITEM_CARD, S.REFINE) is None
+    # its refine level can be changed while it is worn
+    assert "The numbers of worn gear can't be changed" not in texts(p)
+    assert p._editor.field(D.ITEM_CARD, S.REFINE) is not None
     p._search.setText("nothing like it")
     assert p._found.text() == "Nothing here has that name."
     p._search.clear()

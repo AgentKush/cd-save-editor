@@ -1,11 +1,15 @@
-"""What the character can wear, and in which of its slots.
+"""What a character can wear, and in which of its slots.
 
 The game's ``equipslotinfo`` lists the slots of every character and the kinds
-of gear that go in each, and ``iteminfo`` says which kind an item is. What is
-worn is in the save's ``EquipmentSaveData``: a list with one object for each
-piece, whose ``_slotNo`` is the slot it is worn in. The game moves a piece
-between there and the bag with all it has and only gives it another
-``_slotNo``. That list is always Kliff's, whoever is played.
+of gear that go in each, and ``iteminfo`` says which kind an item is. What
+Kliff wears is in the save's ``EquipmentSaveData``: a list with one object
+for each piece, whose ``_slotNo`` is the slot it is worn in. The game moves a
+piece between there and the bag with all it has and only gives it another
+``_slotNo``. That list is always Kliff's, whoever is played. Damiane and
+Oongka are among the companions, each with a list of the items themselves.
+
+A slot of somebody's is one number here, a "spot": the slot, and for others
+than Kliff a hundred times their CharacterKey more (:func:`spot`).
 """
 from __future__ import annotations
 
@@ -22,15 +26,28 @@ from cdse.i18n import tr
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PIECE", "QUICK", "Fit", "copied", "empty_quick_slots", "fit", "new_piece",
-           "takes_too"]
+__all__ = ["DAMIANE", "FISTS", "KLIFF", "NAMES", "OONGKA", "PIECE", "QUICK",
+           "Fit", "copied", "empty_quick_slots", "fit", "goes_in",
+           "new_piece", "slot_of", "spot", "takes_too", "who_of"]
 
-#: CharacterKey of Kliff, and the tribe that his gear is made for
-_KLIFF, _TRIBE = 1, 4234598676
+#: the CharacterKeys of those who are played, and what they are called
+KLIFF, DAMIANE, OONGKA = 1, 4, 6
+NAMES = {KLIFF: "Kliff", DAMIANE: "Damiane", OONGKA: "Oongka"}
+#: the tribes that their gear is made for
+_TRIBES = {KLIFF: 4234598676, DAMIANE: 650024735, OONGKA: 2278589063}
+#: the slot that Oongka has his greataxe in
+GREATAXE = 22
 #: Slots that no save has shown anything in: the second ones for a weapon and
-#: a shield, and one without a name. Nothing is put there.
-_UNSEEN = frozenset((21, 22, 23))
+#: a shield or a gun, and one that the game fills by itself. Nothing is put
+#: there.
+_UNSEEN = {KLIFF: frozenset((21, 22, 23)),
+           DAMIANE: frozenset((21, 22, 23, 24)),
+           OONGKA: frozenset((21, 23, 24))}
+#: What lies in the second ones takes no other slot: the game has it there
+#: beside the first ones.
+_SECOND = frozenset((22, 23, 24))
 _WEAPON, _SHIELD = 0, 1
+_APART = 100
 _FIELDS = ("_equipTypeInfo", "_prefabDataList", "_occupiedEquipSlotDataList")
 #: the type of what the list of worn gear holds each piece in, and of a
 #: quick slot
@@ -41,9 +58,31 @@ _NOTHING, _NO_SLOT = (1 << 64) - 1, 0xFFFF
 _AMMO = 1000000
 
 
+#: Bare hands are an item too, each character's own. It is worn where a
+#: two-handed weapon goes while there is none, and else waits in an inventory
+#: that the game never shows.
+FISTS = {KLIFF: 1001523, DAMIANE: 1003687, OONGKA: 1003688}
+TWO_HANDS, WAITING = 13, 14
+
+
+def spot(who: int, slot: int) -> int:
+    """This slot of a character as one number."""
+    return slot if who == KLIFF else who * _APART + slot
+
+
+def who_of(at: int) -> int:
+    """Whose slot that is."""
+    return at // _APART if at >= _APART else KLIFF
+
+
+def slot_of(at: int) -> int:
+    """Which slot of theirs."""
+    return at % _APART if at >= _APART else at
+
+
 @dataclass(frozen=True)
 class Fit:
-    """Where an item can be worn."""
+    """The spots that an item can be worn in."""
 
     slots: tuple[int, ...] = ()
     #: why nowhere, or ""
@@ -51,31 +90,33 @@ class Fit:
 
 
 _LOCK = threading.Lock()
-_KNOWN: weakref.WeakKeyDictionary[Catalog, dict[int, tuple[int, ...]]] = \
+_KNOWN: weakref.WeakKeyDictionary[
+    Catalog, dict[int, dict[int, tuple[int, ...]]]] = \
     weakref.WeakKeyDictionary()
 
 
-def _slots(catalog: Catalog) -> dict[int, tuple[int, ...]]:
-    """Kind of gear -> the slots it goes in."""
+def _slots(catalog: Catalog, who: int) -> dict[int, tuple[int, ...]]:
+    """Kind of gear -> the slots of this character that it goes in."""
     with _LOCK:
-        if (got := _KNOWN.get(catalog)) is not None:
+        known = _KNOWN.setdefault(catalog, {})
+        if (got := known.get(who)) is not None:
             return got
         out: dict[int, list[int]] = {}
         try:
-            rows = catalog.other_fields("equipslotinfo", _KLIFF, ["_list"])
+            rows = catalog.other_fields("equipslotinfo", who, ["_list"])
             for row in rows["_list"] if rows else ():
                 slot = row["m0"]["m2"]
                 for kind in row["m0"]["m0"]:
-                    if slot not in _UNSEEN:
+                    if slot not in _UNSEEN[who]:
                         out.setdefault(kind, []).append(slot)
         except (LookupError, TypeError) as e:
             logger.info("save editor: the slots of gear not read: %s", e)
             out = {}
         # the game's table also lets a second weapon in the shield's slot,
-        # which no save has shown
-        got = _KNOWN[catalog] = {
-            kind: tuple(s for s in slots
-                        if s != _SHIELD or _WEAPON not in slots)
+        # which only Oongka's have shown
+        got = known[who] = {
+            kind: tuple(s for s in slots if s != _SHIELD
+                        or _WEAPON not in slots or who == OONGKA)
             for kind, slots in out.items()}
         return got
 
@@ -89,29 +130,43 @@ def _read(catalog: Catalog, key: int) -> dict | None:
         return None
 
 
-def fit(catalog: Catalog, key: int) -> Fit:
-    """The slots that Kliff can wear the item ``key`` in."""
+def no_slot(who: int) -> str:
+    """That something can't be worn at all."""
+    return tr("save.save.wear_no_slot", who=NAMES[who])
+
+
+def fit(catalog: Catalog, key: int, who: int = KLIFF) -> Fit:
+    """Where this character can wear the item ``key``."""
     r = _read(catalog, key)
     if r is None:
         return Fit(why=tr("save.save.item_not_in_game"))
-    slots = _slots(catalog).get(r["_equipTypeInfo"], ())
+    slots = _slots(catalog, who).get(r["_equipTypeInfo"], ())
     if not slots:
-        return Fit(why=tr("save.save.wear_no_slot"))
+        return Fit(why=no_slot(who))
     made_for = [p["m4"] for p in r["_prefabDataList"] if p.get("m4")]
-    if made_for and not any(_TRIBE in tribes for tribes in made_for):
-        return Fit(why=tr("save.save.wear_not_his"))
+    if made_for and not any(_TRIBES[who] in tribes for tribes in made_for):
+        return Fit(why=tr("save.save.wear_not_his", who=NAMES[who]))
     if r["_occupiedEquipSlotDataList"].get("flag"):
-        return Fit(why=tr("save.save.wear_two_slots"))
-    return Fit(slots)
+        slots = tuple(s for s in slots if s in _SECOND)
+        if not slots:
+            return Fit(why=tr("save.save.wear_two_slots"))
+    return Fit(tuple(spot(who, s) for s in slots))
 
 
-def takes_too(catalog: Catalog | None, key: int) -> frozenset[int]:
-    """The slots that a worn item takes besides its own."""
-    r = _read(catalog, key) if catalog is not None else None
+def goes_in(catalog: Catalog | None, key: int, at: int) -> bool:
+    """Whether the item ``key`` can be worn in this spot."""
+    return catalog is not None and at in fit(catalog, key, who_of(at)).slots
+
+
+def takes_too(catalog: Catalog | None, key: int, at: int) -> frozenset[int]:
+    """The spots that an item worn ``at`` one takes besides that."""
+    r = _read(catalog, key) if catalog is not None \
+        and slot_of(at) not in _SECOND else None
     if r is None or not r["_occupiedEquipSlotDataList"].get("flag"):
         return frozenset()
-    return frozenset(s for row in r["_occupiedEquipSlotDataList"]["value"]
-                     for s in row["m1"])
+    return frozenset(
+        spot(who_of(at), s) for row in
+        r["_occupiedEquipSlotDataList"]["value"] for s in row["m1"])
 
 
 # ── the save ───────────────────────────────────────────────────────────
@@ -134,13 +189,13 @@ def new_piece(types: Collection[F.TypeDef], x: F.Obj) -> F.Obj:
     return out
 
 
-def empty_quick_slots(gear: F.Obj, block: int, things: set[tuple[int, int]]
-                      ) -> dict[tuple, tuple]:
+def empty_quick_slots(of: F.Obj, path: tuple, name: str,
+                      things: set[tuple[int, int]]) -> dict[tuple, tuple]:
     """Empty the quick slots that hold one of these (number, item) as the
-    game does it. What comes back are the differences there must be."""
+    game does it. They are in the list ``name`` of what is at ``path``. What
+    comes back are the differences there must be."""
     out: dict[tuple, tuple] = {}
-    held = gear.list("_useItemSaveList") \
-        if "_useItemSaveList" in gear.type.index else []
+    held = of.list(name) if name in of.type.index else []
     for i, q in enumerate(held):
         if q.type.name != QUICK or not isinstance(
                 x := q.raw("_reserveItem"), F.Obj):
@@ -148,7 +203,7 @@ def empty_quick_slots(gear: F.Obj, block: int, things: set[tuple[int, int]]
         if (x.int("_itemNo"), x.int("_itemKey")) not in things and (
                 q.int("_reserveItemNo"), q.int("_itemKey")) not in things:
             continue
-        at = (block, "_useItemSaveList", i)
+        at = (*path, name, i)
         arrows = q.int("_useItemReserveSlotKey") == _AMMO
         new = {"_reserveItemNo": None, "_itemKey": None, "_itemTag": None,
                "_enchantLevel": None, "_equipSlotNo": _NO_SLOT,

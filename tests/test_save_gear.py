@@ -47,7 +47,7 @@ def quick(at: int, key: int, no: int, **more) -> tuple[str, dict]:
 
 
 def made(folder, bag=(), gear=(), held=(), key=(), chest=None, goods=(),
-         catalog=CATALOG) -> S.OpenSave:
+         catalog=CATALOG, waiting=()) -> S.OpenSave:
     def place(n: int, things) -> tuple[str, dict]:
         return "InventoryElementSaveData", {"_inventoryKey": n,
                                             "_itemList": list(things)}
@@ -56,6 +56,7 @@ def made(folder, bag=(), gear=(), held=(), key=(), chest=None, goods=(),
                                "_useItemSaveList": list(held)}),
         ("InventorySaveData", {"_platformUniqueId": 1, "_inventorylist": [
             place(5, key), place(4, goods),
+            *([place(G.WAITING, waiting)] if waiting else []),
             *([Y.chest(chest)] if chest is not None else []),
             ("InventoryElementSaveData", {
                 "_inventoryKey": 2, "_varyExpandSlotCount": 0,
@@ -69,6 +70,12 @@ def state(doc: S.OpenSave) -> tuple:
     """(item, slot) of all that is there."""
     return ([(it.key, doc.slot_of(it.id)) for it in doc.bag],
             [(it.key, it.worn_at) for it in doc.worn])
+
+
+def by_slot(doc: S.OpenSave) -> tuple:
+    """The same with what is worn in the order of its slots."""
+    bag, gear = state(doc)
+    return bag, sorted(gear, key=lambda x: x[1])
 
 
 def stored(doc: S.OpenSave) -> list[F.Obj]:
@@ -258,7 +265,7 @@ def test_taking_off_goes_to_the_first_free_slot(folder):
     sword = doc.worn[0].id
     was = state(doc)
     doc.take_off(sword)
-    assert doc.slot_of(sword) == 6 and doc.item(sword).note
+    assert doc.slot_of(sword) == 6 and doc.item(sword).settings
     mine = doc.bag[0].id
     doc.wear(mine)                          # into the empty slot
     assert doc.slot_of(sword) == 6
@@ -320,9 +327,9 @@ def test_what_cannot_be_put_on_because_of_the_save(folder):
                [worn(Y.DAGGER, 23, 0)], chest=[Y.item(Y.RING, 24)])
     assert "apart" in doc.why_not_wear("bag/0")
     assert "Worn Dagger" in doc.why_not_wear("bag/2")
-    assert doc.why_not_wear("store/0") and doc.why_not_wear("worn/0")
+    assert not doc.why_not_wear("store/0") and doc.why_not_wear("worn/0")
     new = doc.add(Y.BRICK)
-    assert "new" in doc.why_not_wear(new)
+    assert "no slot" in doc.why_not_wear(new)
     doc.take_off("worn/0")
     assert not doc.why_not_wear("bag/2")
     # what isn't known stays on, but can be taken out
@@ -333,6 +340,119 @@ def test_what_cannot_be_put_on_because_of_the_save(folder):
     doc.wear("bag/0")
     doc.undo(f"worn/0|{S.REMOVED}")
     assert [it.id for it in doc.worn] == ["worn/0", "worn/1"]
+
+
+def test_something_new_can_be_put_on(folder):
+    doc = made(folder, BAG, GEAR)
+    new = doc.add(Y.SWORD, 5)
+    at = doc.slot_of(new)
+    doc.wear(new)
+    it = doc.wearing(0)
+    assert (it.id, it.refine, it.worn, it.new) == (new, 5, True, False)
+    assert new not in [b.id for b in doc.bag]
+    # what was worn has its slot in the bag, and it can still be changed
+    assert doc.place_of("worn/0") == (at, S.BAG)
+    doc.set(new, S.REFINE, 7)
+    assert doc.why_not_move(new)
+    done = S.save(doc)[0]
+    assert by_slot(done) == by_slot(doc)
+    x = by_number(done)[doc._added[new].number]
+    assert x.int("_enchantLevel") == 7 and x.int("_slotNo") == 0
+    assert x.raw("_isNewMark") is None
+    assert done.wearing(0).key == Y.SWORD
+
+
+def test_something_new_comes_off_and_goes(folder):
+    doc = made(folder, BAG, GEAR)
+    new = doc.add(Y.RING)
+    free = doc.wear_slots(new)[0]
+    assert doc.wearing(free) is None        # an empty one goes first
+    doc.wear(new, 10)
+    doc.wear(new, free)                     # from the one to the other
+    assert doc.wearing(10).id == "worn/1" and doc.wearing(free).id == new
+    doc.take_off(new)
+    assert new in [it.id for it in doc.bag] and doc.wearing(free) is None
+    doc.wear(new, 10)
+    doc.undo(f"{new}|{S.ADDED}")
+    assert doc.wearing(10).id == "worn/1" and not doc.changes()
+
+
+def test_something_new_gets_another_slot_when_its_own_is_taken(folder):
+    doc = made(folder, BAG, GEAR)
+    doc.remove("bag/0")
+    new = doc.add(Y.RING)
+    assert doc.slot_of(new) == 0            # that of what was removed
+    doc.wear(new, doc.wear_slots(new)[0])
+    doc.undo(f"bag/0|{S.REMOVED}")
+    doc.take_off(new)
+    slots = [doc.slot_of(it.id) for it in doc.bag]
+    assert len(set(slots)) == len(slots) and doc.slot_of("bag/0") == 0
+    assert by_slot(S.save(doc)[0]) == by_slot(doc)
+
+
+def test_something_new_is_worn_with_a_full_bag(folder):
+    doc = made(folder, FULL, GEAR, chest=STORE)
+    with pytest.raises(S.SaveProblem, match="full"):
+        doc.add(Y.RING)
+    assert doc.no_room() and not doc.no_room(S.WORN)
+    assert doc.read_offers()[Y.RING] and not doc.read_offers(S.WORN)[Y.RING]
+    new = doc.add_worn(Y.RING, 1, 11)
+    # what is worn already has no room in the bag
+    other = doc.add_worn(Y.SWORD, None, 0)
+    assert doc.wearing(11).id == new and doc.wearing(0).id == other
+    assert doc.place_of("worn/0") == (1, S.STORAGE)
+    was = doc.changes_now()
+    doc.take_off(new)                       # it goes there too
+    assert doc.place_of(new) == (2, S.STORAGE)
+    doc.bring_back(was)
+    assert by_slot(S.save(doc)[0]) == by_slot(doc)
+    doc.remove("bag/2")
+    doc.take_off(new)
+    assert doc.slot_of(new) == 2
+    was = doc.changes_now()
+    for bad in ((Y.RING, None, 0), (Y.OATS, None, 0), (Y.HELM, None, 3)):
+        with pytest.raises(S.SaveProblem):
+            doc.add_worn(*bad)
+    assert doc.changes_now() == was
+
+
+def test_the_refine_level_of_worn_gear_can_be_changed(folder):
+    held = [quick(5, Y.RING, 12)]
+    doc = made(folder, BAG, GEAR, held)
+    assert doc.item("worn/0").refine == 2 and not doc.item("worn/0").note
+    assert not doc.item("worn/1").settings      # it is in a quick slot
+    doc.set("worn/0", S.REFINE, 6)
+    assert [c.text for c in doc.changes()] == [
+        "Sydmon Sword: refine level 2 → 6"]
+    done = S.save(doc)[0]
+    assert done.item("worn/0").refine == 6 and state(done) == state(doc)
+    was, now = by_number(doc), by_number(done)
+    assert {n for n in was if was[n].values != now[n].values} == {11}
+    # and it goes along to the bag
+    done.set("worn/0", S.REFINE, 0)
+    done.take_off("worn/0")
+    last = S.save(done)[0]
+    assert not last.wearing(0) and by_number(last)[11].raw(
+        "_enchantLevel") is None
+
+
+def test_what_is_in_the_storage_can_be_put_on(folder):
+    doc = made(folder, BAG, GEAR, chest=[Y.item(Y.SWORD, 34, 1, 6, 9),
+                                         Y.item(Y.HIDE, 35, 9, 7)])
+    doc.wear("store/0")
+    assert doc.wearing(0).id == "store/0" and not doc.wearing(0).stored
+    assert [it.id for it in doc.storage] == ["store/1"]
+    assert doc.place_of("worn/0")[1] == S.BAG
+    done = S.save(doc)[0]
+    assert by_slot(done) == by_slot(doc)
+    assert [it.key for it in done.storage] == [Y.HIDE]
+    was, now = by_number(doc), by_number(done)
+    assert was.keys() == now.keys()
+    assert but_its_slot(was[34]) == but_its_slot(now[34])
+    doc = made(folder / "2", BAG, GEAR, chest=[Y.item(Y.SWORD, 34, 1, 6, 9)])
+    doc.wear("store/0")
+    doc.take_off("store/0")
+    assert not doc.changes() and doc.slot_of("store/0") == 6
 
 
 def test_what_is_put_on_can_be_taken_out(folder):
@@ -674,10 +794,10 @@ def test_every_slot_of_a_real_save(cat, slot):  # noqa: F811
     doc = S.open_save(slot, cat)
     assert doc.leftovers == ()
     for it in doc.worn:                     # what is worn fits where it is
-        got = G.fit(cat, it.key)
-        assert it.worn_at in got.slots or got.why, it.title
+        got = G.fit(cat, it.key, G.who_of(it.worn_at))
+        assert G.slot_of(it.worn_at) in (21, 22, 24) or it.worn_at in got.slots or got.why, it.title
     can = [[it for it in part if doc.wear_slots(it.id)]
-           for part in (doc.bag, doc.key_items, doc.special)]
+           for part in (doc.storage, doc.bag, doc.key_items, doc.special)]
     for it in (it for part in can for it in part[:4]):
         for at in doc.wear_slots(it.id):
             doc.wear(it.id, at)

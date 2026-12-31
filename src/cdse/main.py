@@ -8,7 +8,7 @@ import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from cdse import APP_NAME, __version__, i18n, settings
+from cdse import APP_NAME, __version__, garbage, i18n, settings, watch
 from cdse.platform import IS_WINDOWS, app_data_dir
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,8 @@ def main() -> int:
     window = Window(game)
     window.show()
     app_icon.use_game(app, game)
+    garbage.start(app)
+    watching = watch.start(app)
     if "--check" in sys.argv:                # a build tries itself with this
         for i, page in enumerate([*window.pages, window.save_editor]):
             QTimer.singleShot(1000 * (i + 1),
@@ -163,6 +165,8 @@ def main() -> int:
     QTimer.singleShot(200, there)
     done = app.exec() or ("--check" in sys.argv and _FELL.is_set()) or (
         "--online" in sys.argv and not window.updates.told)
+    if watching is not None:
+        watching.stop()
     lock.unlock()
     window.updates.finish()
     if "--updated" in sys.argv:              # for scripts/try-update.py

@@ -275,7 +275,8 @@ def test_what_is_offered(slot):
         assert bool(it.note) != bool(it.settings), it
     (worn,) = doc.worn
     assert worn.title == "Sydmon Sword" and worn.refine == 1
-    assert worn.note and not worn.settings and worn.worn
+    assert worn.worn and not worn.note
+    assert [s.name for s in worn.settings] == [S.REFINE]
     assert "quick slot" in card(doc, Y.RING).note
     assert "isn't installed" in card(doc, Y.DLC).note
 
@@ -320,7 +321,7 @@ def test_values_that_are_not_taken(slot):
                 doc.set_text(at, name, text)
     for at, name in ((sword, S.COUNT), (oats, S.REFINE), (oats, S.MONEY),
                      (S.MONEY, S.COUNT), ("bag/1", S.COUNT),
-                     ("worn/0", S.REFINE), ("nothing", S.COUNT)):
+                     ("worn/0", S.COUNT), ("nothing", S.COUNT)):
         with pytest.raises(S.SaveProblem):
             doc.set(at, name, 1)
     assert doc.changes() == []

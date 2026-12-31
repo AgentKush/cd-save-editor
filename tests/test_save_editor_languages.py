@@ -66,16 +66,17 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "cdse"
 ENGINE = ("dlc_gate", "item_origins", "journal_tables", "knowledge_rule",
           "map_tables", "people_links", "people_tables", "quest_edits",
           "quest_finish", "quest_guard", "quest_layout", "quest_tables",
-          "quest_work", "save_alerts", "save_bag", "save_camp", "save_editor",
+          "quest_work", "save_alerts", "save_bag", "save_builds", "save_camp", "save_editor",
           "save_everything", "save_file", "save_gear", "save_items",
           "save_journal", "save_knowledge", "save_look", "save_map",
           "save_mounts", "save_people", "save_place",
-          "save_quests", "save_storage", "save_supplies", "skill_tree")
-PAGES = ("alert_view", "bag_dialog", "bulk_dialogs", "everything_view",
+          "save_quests", "save_stats", "save_storage", "save_supplies", "skill_tree")
+PAGES = ("alert_view", "bag_dialog", "build_dialog", "bulk_dialogs", "everything_view",
          "item_grid", "item_panel",
          "journal_board", "journal_view", "mounts_view", "people_canvas", "people_view",
          "quest_dialogs", "quest_line_key", "quest_tree_view", "quest_view",
          "save_editor_page", "skill_tree_view", "slot_art",
+         "stats_view",
          "dye_dialog", "socket_dialog", "world_map_canvas", "world_map_view",
          "worn_view")
 FILES = (*(f"engine/{n}.py" for n in ENGINE),

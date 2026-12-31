@@ -1,0 +1,230 @@
+"""What the worn gear gives (``cdse.engine.save_stats``): how it is added up,
+the worn part's "Stats", and with ``CDSE_GAME_DIR`` the game's own numbers
+against those that players publish."""
+from __future__ import annotations
+
+from collections import Counter
+from typing import ClassVar
+
+import pytest
+from PySide6.QtWidgets import QLabel
+
+from cdse.engine import save_builds as V
+from cdse.engine import save_editor as S
+from cdse.engine import save_stats as Z
+from cdse.gui.pages.build_dialog import _TEXTS, BuildDialog
+from tests import save_editor_synthetic as Y
+from tests.test_save_editor_bag_look import (  # noqa: F401 - fixtures
+    _qapp,
+    make,
+    spin,
+    wait,
+    words,
+)
+from tests.test_save_editor_real import cat  # noqa: F401 - a fixture
+from tests.test_save_gear_page import ask, page  # noqa: F401 - fixtures
+
+pytestmark = pytest.mark.save_editor
+
+SWORD, SHIELD, HAT, GLOVES, RING, GEM = range(1, 7)
+FIRE, FOOD = 1000012, 77
+HAND = {Z.ATTACK, Z.GUARD, Z.CRITICAL, Z.ATTACK_SPEED}
+
+
+class FakeBook(Z.Book):
+    """A game with a few things in it. ``of`` has each at refine level 0;
+    a refine level is one more attack."""
+
+    THINGS: ClassVar = {
+        SWORD: ({Z.ATTACK: 30_000}, {Z.CRITICAL: 2}, {}),
+        SHIELD: ({Z.DEFENSE: 5_000, Z.GUARD: 9_000}, {Z.SPEED: 2}, {}),
+        HAT: ({Z.DEFENSE: 8_000}, {Z.SPEED: 14}, {(FIRE, 5): 9}),
+        GLOVES: ({Z.ATTACK: 10_000, Z.DEFENSE: 2_000},
+                 {Z.ATTACK_SPEED: 1}, {(FIRE, 5): 9}),
+        RING: ({Z.ATTACK: 3_000}, {Z.CRITICAL: 1}, {(FOOD, 0): 2}),
+        GEM: ({Z.ATTACK: 1_000}, {}, {(FOOD, 0): 3}),
+    }
+
+    def __init__(self):
+        pass
+
+    def of(self, key, refine=0):
+        flat, levels, buffs = self.THINGS.get(key, ({}, {}, {}))
+        out = Z._Sum(Counter(flat), Counter(levels), Counter(buffs))
+        if refine:
+            out.flat[Z.ATTACK] += refine * 1000
+        return out
+
+    def only_in_hand(self, key):
+        return {SWORD: frozenset(HAND), SHIELD: frozenset(HAND),
+                GLOVES: frozenset(HAND - {Z.ATTACK_SPEED})}.get(
+                    key, frozenset())
+
+    def name(self, key):
+        return f"stat {key}"
+
+    def title(self, key):
+        return f"thing {key}"
+
+    def tells(self, key):
+        return key in self.THINGS
+
+    def _stat(self, key):
+        return {"_usePercent": int(key in Z.LEVELS),
+                "_statLevelData": [n * 10**7 for n in range(16)]}
+
+    def _buff(self, key):
+        return {"_maxLevel": 15, "_buffDataList": (),
+                "_buffLevelCalculateType": 2 if key == FOOD else 1}
+
+    def _effects(self, held):
+        return (f"effect {b} {n}" for (b, _s), n in held.buffs.items()
+                if b not in Z.RESISTANCES)
+
+
+def of(stats):
+    return {s.key: s.value if s.level is None else s.level for s in stats}
+
+
+def test_each_weapon_counts_by_itself():
+    got = Z.sheet(FakeBook(), [
+        Z.Piece(RING, 0, 10), Z.Piece(SWORD, 0, 0, (GEM, 0)),
+        Z.Piece(SHIELD, 0, 1), Z.Piece(HAT, 0, 3), Z.Piece(GLOVES, 0, 5)])
+    held = {h.piece.key: of(h.stats) for h in got.held}
+    # the ring is in both, and neither has the other's
+    assert held[SWORD] == {Z.ATTACK: 34, Z.CRITICAL: 3, Z.ATTACK_SPEED: 1}
+    assert held[GLOVES] == {Z.ATTACK: 13, Z.CRITICAL: 1, Z.ATTACK_SPEED: 1}
+    assert held[SHIELD] == {Z.GUARD: 9}
+    always = of(got.always)
+    # their defense counts whatever is in the hand, and levels end somewhere
+    assert always[Z.DEFENSE] == 15 and Z.ATTACK not in always
+    assert always[Z.SPEED] == 15 and always[Z.CRITICAL] == 1
+    assert always[Z.RESISTANCES[FIRE]] == 15
+    # of some effects only the highest level counts
+    assert got.effects == (f"effect {FOOD} 3",)
+
+
+def test_without_a_weapon_the_attack_is_said_too():
+    got = Z.sheet(FakeBook(), [Z.Piece(RING, 2, 10)])
+    assert not got.held and of(got.always)[Z.ATTACK] == 5
+    # and it is known with one, to compare the two
+    for more in ([], [Z.Piece(SWORD, 0, 0)]):
+        got = Z.sheet(FakeBook(), [Z.Piece(RING, 2, 10), *more])
+        assert of(got.attack) == {Z.ATTACK: 5}
+
+
+def test_a_gear_without_a_sentence_is_named():
+    got = Z.sheet(FakeBook(), [Z.Piece(HAT, 0, 3, (99,))])
+    assert got.always
+    book = FakeBook()
+    book._effects = lambda held: iter(held.texts)
+    assert Z.sheet(book, [Z.Piece(HAT, 0, 3, (99,))]).effects == ("thing 99",)
+
+
+# -- the page -----------------------------------------------------------
+
+@pytest.fixture
+def book(monkeypatch):
+    out = FakeBook()
+    out.THINGS = {Y.SWORD: out.THINGS[SWORD], Y.RING: out.THINGS[RING]}
+    out.only_in_hand = lambda key: frozenset(
+        HAND if key == Y.SWORD else ())
+    monkeypatch.setattr(Z, "load", lambda _catalog: out)
+    return out
+
+
+def test_the_stats_follow_the_changes(page, book):  # noqa: F811
+    p = page()
+    p._worn.stats_tab.click()
+    wait(lambda: p._worn.stats.sheet is not None)
+    view = p._worn.stats
+    assert not p._tasks and f"thing {Y.SWORD}" in view.lines
+    before = list(view.lines)
+    assert not any("(+1)" in x for x in before)
+    now = p._doc.item("worn/0").refine
+    p._doc.set("worn/0", S.REFINE, now + 1)
+    p._after_edit()
+    assert any("(+1)" in x for x in view.lines)
+    p._doc.discard()
+    p._after_edit()
+    assert view.lines == before
+    # what is left without the sword was there before
+    p._doc.take_off("worn/0")
+    p._after_edit()
+    attack = next(x for x in view.lines if x.startswith(f"stat {Z.ATTACK}:"))
+    assert "(" not in attack
+    p._doc.discard()
+    p._after_edit()
+    # and back to the slots
+    p._worn.gear_tab.click()
+    assert not p._worn.on_stats and not p._worn._area.isHidden()
+
+
+def test_a_game_without_stats_says_so(page, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(Z, "load", lambda _catalog: None)
+    p = page()
+    p._worn.stats_tab.click()
+    wait(lambda: not p._tasks and p._worn.stats.ready)
+    assert "couldn't be read" in " ".join(words(p._worn.stats))
+
+
+def test_a_build_is_put_on(page, monkeypatch):  # noqa: F811
+    mine = V.Build("starter", "Me", 2026, 5, "https://example.com", (
+        V.Piece(V.SHIELD, Y.SHIELD), V.Piece(V.HELM, Y.PEARL_HAT)))
+    monkeypatch.setattr(V, "BUILDS", (mine,))
+    seen = []
+
+    def answer(box):
+        seen.append(" ".join(x.text() for x in box.findChildren(QLabel)))
+        box._refine.setChecked(False)
+        return True
+    monkeypatch.setattr(BuildDialog, "exec", answer)
+    p = page()
+    p._worn.build.click()
+    wait(lambda: seen and not p._tasks)
+    spin()
+    assert "Me, May 2026" in seen[0] and "You have it" in seen[0]
+    assert "Can't be added" in seen[0]
+    assert p._doc.wearing(V.SHIELD).key == Y.SHIELD
+    assert "Starter sword and shield" in p._said.text()
+    assert "Not as in the build" in p._said.text()
+
+
+def test_each_build_has_its_texts():
+    assert set(_TEXTS) == {b.id for b in V.BUILDS}
+    assert all(_TEXTS[i] == (f"save.build.{i}", f"save.build.{i}_about")
+               for i in _TEXTS)
+
+
+# -- the game's own numbers ---------------------------------------------
+
+def test_as_players_publish_them(cat):  # noqa: F811
+    """From VULKK, Gamer Guides and The Games Wiki, at refine level 10."""
+    book = Z.load(cat)
+    assert book is not None and Z.load(cat) is book
+
+    def flat(key, refine=10):
+        return {k: n / 1000 for k, n in book.of(key, refine).flat.items()
+                if n}
+
+    def levels(key, refine=10):
+        return {k: n for k, n in book.of(key, refine).levels.items() if n}
+    assert flat(1000083) == {Z.ATTACK: 39} and flat(1000083, 0) == {
+        Z.ATTACK: 14}
+    assert flat(1001422) == {Z.DEFENSE: 14, Z.GUARD: 25}
+    assert flat(2111103) == {Z.DEFENSE: 41}
+    assert flat(124067) == {Z.ATTACK: 30, Z.DEFENSE: 12}
+    assert levels(124067) == {Z.ATTACK_SPEED: 1}
+    got = Z.sheet(book, [Z.Piece(1000276, 10, 16), Z.Piece(8509, 10, 7)])
+    assert of(got.always)[Z.RESISTANCES[FIRE]] == 5
+    assert got.effects == ("Health: +0.4 every 1 sec",)
+
+
+def test_every_thing_worn_can_be_read(cat):  # noqa: F811
+    book = Z.load(cat)
+    for b in V.BUILDS:
+        got = Z.sheet(book, [Z.Piece(p.key, 10, p.slot, p.gear)
+                             for p in b.pieces])
+        assert got.always and all(s.name for s in got.always)
+        assert not any("{" in x or "<" in x for x in got.effects), b.id
+        assert b.id == "thief" or got.held

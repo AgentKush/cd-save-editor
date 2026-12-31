@@ -1,10 +1,13 @@
-"""What the character wears, as the game's inventory shows it: round and
-square slots around a faint drawing. It can only be looked at.
+"""What a character wears, as the game's inventory shows it: round and
+square slots around a faint drawing. Its other side has what all of it gives
+in numbers (``stats_view``).
 
 What sits in a slot that the game's screen has no place for is listed under
 the drawing with its name.
 """
 from __future__ import annotations
+
+from dataclasses import replace
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
@@ -12,22 +15,28 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
     QFrame,
+    QHBoxLayout,
+    QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QStyle,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import SmoothScrollArea, isDarkTheme
 
+from cdse.engine import save_gear as G
 from cdse.engine import save_look as K
 from cdse.engine.game_data import Catalog
 from cdse.engine.save_editor import OpenSave, SavedItem
 from cdse.gui import look
 from cdse.gui.look import parts
 from cdse.gui.pages import slot_art as A
+from cdse.gui.pages.stats_view import StatsView
 from cdse.gui.pages.widgets import (
     LIST_PIC,
     Pictures,
+    button,
     colours,
     font,
     label,
@@ -104,8 +113,11 @@ class _Slot(QAbstractButton):
                 QRect(2, 2, round(side), round(side))))
             c = colours()
             p.setFont(font(12))
-            for text, y, colour in ((self.item.title, 2, c["text"]),
-                                    (self.name, side / 2 + 2, c["dim"])):
+            lines = ((self.name, side / 4 + 2, c["dim"]),) \
+                if self.item is None else (
+                (self.item.title, 2, c["text"]),
+                (self.name, side / 2 + 2, c["dim"]))
+            for text, y, colour in lines:
                 p.setPen(QColor(colour))
                 p.drawText(QStyle.visualRect(
                     self.layoutDirection(), self.rect(),
@@ -249,6 +261,12 @@ class WornView(QWidget):
     chosen = Signal(object)
     #: the card of the arrows, which lie in the bag: go there
     ammo = Signal(str)
+    #: the stats are to be shown, and the game's numbers aren't read yet
+    unread = Signal()
+    #: choose a set of gear to put on
+    builds = Signal()
+    #: another character is looked at
+    turned = Signal()
 
     def __init__(self, art: A.SlotArt, pictures: Pictures,
                  parent: QWidget | None = None):
@@ -259,9 +277,49 @@ class WornView(QWidget):
         self.title = label("", "label", 14, bold=True, wrap=True)
         parts.headline(self.title)
         col.addWidget(self.title)
+        #: whose gear it is, and a button for each of them
+        self.who = G.KLIFF
+        self._people = QWidget()
+        row = QHBoxLayout(self._people)
+        row.setContentsMargins(0, 2, 0, 0)
+        row.setSpacing(6)
+        one = QButtonGroup(self)
+        self.people: dict[int, QPushButton] = {}
+        for who, name in G.NAMES.items():
+            b = self.people[who] = button(name, "tab", 28, 12)
+            b.setCheckable(True)
+            one.addButton(b)
+            b.clicked.connect(lambda _c=False, w=who: self._turn(w))
+            row.addWidget(b)
+        row.addStretch(1)
+        self.people[self.who].setChecked(True)
+        self._people.hide()
+        col.addWidget(self._people)
+        self._top = QWidget()
+        top = QHBoxLayout(self._top)
+        top.setContentsMargins(0, 2, 0, 2)
+        top.setSpacing(6)
+        sides = QButtonGroup(self)
+        self.gear_tab = button(tr("save.page.worn_tab"), "tab", 28, 12)
+        self.stats_tab = button(tr("save.page.stats_tab"), "tab", 28, 12)
+        for n, b in enumerate((self.gear_tab, self.stats_tab)):
+            b.setCheckable(True)
+            sides.addButton(b)
+            b.clicked.connect(lambda _c=False, n=n: self.show_side(n))
+            top.addWidget(b)
+        top.addStretch(1)
+        self.build = button(tr("save.page.builds"), "plain", 28, 12)
+        self.build.clicked.connect(self.builds)
+        top.addWidget(self.build)
+        col.addWidget(self._top)
         self.ring = _Ring(art, pictures)
         self._area = _Area(self.ring)
-        col.addWidget(self._area, 1)
+        self.stats = StatsView()
+        self._sides = QStackedWidget()
+        self._sides.addWidget(self._area)
+        self._sides.addWidget(self.stats)
+        col.addWidget(self._sides, 1)
+        self.show_side(0)
         self.found = label("", "dim", 12, wrap=True)
         self.found.hide()
         col.addWidget(self.found)
@@ -269,12 +327,50 @@ class WornView(QWidget):
                            QSizePolicy.Policy.Expanding)
         #: what is drawn now
         self._now: tuple = ()
+        #: the empty slot that something is looked for, or None
+        self._wanted: int | None = None
+
+    def _turn(self, who: int) -> None:
+        if who != self.who:
+            self.turn_to(who)
+            self.turned.emit()
+
+    def turn_to(self, who: int) -> None:
+        """Have the gear of this character here the next time."""
+        self.who = who
+        self.people[who].setChecked(True)
+
+    def show_side(self, n: int) -> None:
+        """The slots (0), or what they give in numbers (1)."""
+        (self.stats_tab if n else self.gear_tab).setChecked(True)
+        self._sides.setCurrentIndex(n)
+        if n:
+            self.stats.show_worn()
+            if not self.stats.ready:
+                self.unread.emit()
+
+    @property
+    def on_stats(self) -> bool:
+        return self._sides.currentIndex() == 1
 
     def show_gear(self, doc: OpenSave, catalog: Catalog | None) -> bool:
         """What is worn in this save. The chosen one stays chosen. Whether
         it had to be drawn anew comes back."""
-        ammo = doc.ammo
-        now = (catalog, doc.worn, ammo)
+        self._top.setVisible(catalog is not None)
+        self._people.setVisible(len(doc.wearers) > 1)
+        for who, b in self.people.items():
+            b.setVisible(who in doc.wearers)
+        if self.who not in doc.wearers:
+            self.turn_to(G.KLIFF)
+        self.stats.of_save(doc, self.who)
+        if self.stats.forget(catalog) and self.on_stats:
+            self.show_side(0)
+        if self.on_stats:
+            self.stats.show_worn()
+        kliff = self.who == G.KLIFF
+        ammo = doc.ammo if kliff else None
+        worn = doc.worn_by(self.who)
+        now = (catalog, self.who, worn, ammo)
         if self._now and all(a is b or a == b for a, b in zip(
                 now, self._now, strict=True)):
             return False
@@ -282,8 +378,11 @@ class WornView(QWidget):
         was = self.current()
         at: dict[int, SavedItem] = {}
         others = []
-        for it in doc.worn:
-            if it.worn_at in {p.slot for p in K.PLACES} and \
+        places = [replace(p, slot=G.spot(self.who, p.slot))
+                  if p.slot != K.AMMO else p
+                  for p in K.PLACES if p.slot != K.AMMO or kliff]
+        for it in worn:
+            if it.worn_at in {p.slot for p in places} and \
                     it.worn_at not in at:
                 at[it.worn_at] = it
             else:
@@ -291,7 +390,7 @@ class WornView(QWidget):
 
         name = self.name_of
         slots = []
-        for place in K.PLACES:
+        for place in places:
             it = ammo if place.slot == K.AMMO else at.get(place.slot)
             shown = doc.shown(it) if it is not None else None
             slots.append(_Slot(self.ring, place, name(place.slot), it, shown))
@@ -299,6 +398,11 @@ class WornView(QWidget):
             slots.append(_Slot(
                 self.ring, K.Place(it.worn_at, 0, 0, False, ""),
                 name(it.worn_at), it, doc.shown(it), listed=True))
+        axe = G.spot(G.OONGKA, G.GREATAXE)
+        if self.who == G.OONGKA and all(it.worn_at != axe for it in others):
+            slots.append(_Slot(self.ring, K.Place(
+                axe, 0, 0, False, places[0].sprite), name(axe), None, None,
+                listed=True))
         for s in slots:
             s.clicked.connect(lambda _c=False, s=s: self._clicked(s))
         self.ring.put(slots)
@@ -308,9 +412,10 @@ class WornView(QWidget):
 
     def name_of(self, slot: int) -> str:
         """What a slot is called."""
-        return K.slot_name(self._now[0] if self._now else None, slot) or (
-            tr("save.page.slot_ammo") if slot == K.AMMO else
-            tr("save.page.slot_number", n=slot))
+        n = G.slot_of(slot)
+        return K.slot_name(self._now[0] if self._now else None, n) or (
+            tr("save.page.slot_ammo") if n == K.AMMO else
+            tr("save.page.slot_number", n=n))
 
     def _clicked(self, s: _Slot) -> None:
         if _number(s) == K.AMMO and not self.ring.walking:
@@ -328,9 +433,20 @@ class WornView(QWidget):
                      if s.isChecked()), "")
 
     def select(self, number: str | int | None) -> None:
-        """Show this as chosen, or nothing."""
-        self.ring.check(None if number is None else next(
-            (s for s in self.ring.slots if _number(s) == number), None))
+        """Show this as chosen, or nothing but the slot that something is
+        looked for."""
+        self.ring.check(next(
+            (s for s in self.ring.slots if _number(s) == number and (
+                number is not None or s.place.slot == self._wanted)), None))
+
+    def empty(self) -> int | None:
+        """The slot that is chosen when nothing is in it."""
+        return next((s.place.slot for s in self.ring.slots
+                     if s.isChecked() and s.item is None), None)
+
+    def look_for(self, slot: int | None) -> None:
+        """Keep this empty slot marked while something is looked for it."""
+        self._wanted = slot
 
     def first_found(self) -> str | int | None:
         """The first thing that is looked for, as ``chosen`` says it."""

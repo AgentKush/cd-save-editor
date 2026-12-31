@@ -2,7 +2,8 @@
 
 Changes your own Crimson Desert saves: items and their numbers, the bag and
 storage, horses and other mounts, skills, quests, the map, the journal, people,
-the camp, your looks and more. You can put gear on and take it off, open its
+the camp, your looks and more. You can put gear on Kliff, Damiane and Oongka and
+take it off, see what it adds to their stats, load builds from guides, open
 sockets and change the abyss gear in them, dye it, give your mounts levels and
 gear, add new ones, and delete items, also ones that a mod left behind. It is
 meant to help you finish the game to 100 %.
