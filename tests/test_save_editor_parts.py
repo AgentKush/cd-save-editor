@@ -19,6 +19,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication
 
 from cdse import garbage, i18n
@@ -502,8 +503,10 @@ def test_the_window_stays_as_low_as_it_is(page, monkeypatch, kind, n, saved):
 
 @pytest.mark.parametrize("lang", ["en", "de"])
 def test_the_names_of_the_parts_fit_a_narrow_window(page, lang):
-    """They come closer to each other first, then go on in a second line."""
+    """They come closer to each other first, then go on in a second line.
+    Without a font every letter is wide, so then it takes both."""
     i18n.load(lang)
+    fonts = QFontDatabase.families()
     try:
         p = page(alerts=ALERTS)
         names = [b for k, b in p._kind_buttons.items() if k != "everything"]
@@ -516,9 +519,14 @@ def test_the_names_of_the_parts_fit_a_narrow_window(page, lang):
             shown = [b for b in names if not b.isHidden()]
             assert [b.text() for b in shown
                     if b.width() < b.sizeHint().width()] == []
-            assert p._closer == (0 if wide > 1000 else
-                                 8 if lang == "en" else 13)
-            assert (second.count() > 1) == (wide == 1000 and lang == "de")
+            assert all(b.geometry().right() < p._kind_row.width()
+                       for b in shown)
+            assert second.count() == 1 or p._closer == 13
+            if wide > 1000:
+                assert p._closer == 0
+            elif not fonts:
+                assert p._closer == (8 if lang == "en" else 13)
+                assert (second.count() > 1) == (lang == "de")
             order = [x.itemAt(i).widget() for x in (first, second)
                      for i in range(x.count() - 1)]
             assert order == names
