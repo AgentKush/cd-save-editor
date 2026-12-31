@@ -63,10 +63,10 @@ def _call_arg_is_text(text: str) -> bool:
 pytestmark = pytest.mark.save_editor
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdse"
-ENGINE = ("dlc_gate", "item_origins", "journal_tables", "knowledge_rule",
+ENGINE = ("camp_plan", "dlc_gate", "item_origins", "journal_tables", "knowledge_rule",
           "map_tables", "people_links", "people_tables", "quest_edits",
           "quest_finish", "quest_guard", "quest_layout", "quest_tables",
-          "quest_work", "save_alerts", "save_bag", "save_builds", "save_camp",
+          "quest_work", "save_alerts", "save_bag", "save_buildings", "save_builds", "save_camp",
           "save_comrades", "save_editor", "save_everything", "save_file",
           "save_fishing", "save_gear", "save_houses", "save_items",
           "save_plot",
@@ -74,7 +74,7 @@ ENGINE = ("dlc_gate", "item_origins", "journal_tables", "knowledge_rule",
           "save_mounts", "save_people", "save_place",
           "save_quests", "save_stats", "save_storage", "save_supplies",
           "save_time", "skill_tree")
-PAGES = ("alert_view", "bag_dialog", "build_dialog", "bulk_dialogs", "camp_view",
+PAGES = ("alert_view", "bag_dialog", "build_dialog", "bulk_dialogs", "camp_canvas", "camp_view",
          "everything_view", "fish_dialog", "item_grid", "item_panel",
          "journal_board", "journal_view", "mounts_view", "people_canvas", "people_view",
          "quest_dialogs", "quest_line_key", "quest_tree_view", "quest_view",

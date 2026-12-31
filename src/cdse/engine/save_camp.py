@@ -40,8 +40,9 @@ from cdse.engine.save_items import in_a_row
 from cdse.i18n import tr
 
 __all__ = ["CARD", "FULL", "FULL_SIZE", "JOBS", "LEVELS", "Job", "Made",
-           "find", "is_certain", "made_now", "missing", "parse", "put_in",
-           "take_out", "text_of", "why_not_back", "why_not_full"]
+           "at_work", "find", "is_certain", "made_now", "missing", "parse",
+           "put_in", "take_out", "text_of", "turn_on", "variables",
+           "why_not_back", "why_not_full", "why_reward_waits"]
 
 #: the change that the camp is the full-size one, or no more
 CARD, FULL = "camp", "full"
@@ -101,10 +102,11 @@ _UNREAD = "save.save.camp_note_unread"
 
 
 def __getattr__(name: str) -> str:
-    """``UNREAD`` is the text of that."""
-    if name != "UNREAD":
+    """``UNREAD`` is the text of that, and ``UNKNOWN`` of a camp that is
+    stored in another way."""
+    if name not in ("UNREAD", "UNKNOWN"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return tr(_UNREAD)
+    return tr(_UNREAD if name == "UNREAD" else _UNKNOWN)
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,13 @@ def _rows(body: F.Body) -> list[F.Obj]:
             for x in b.list(_LIST)]
 
 
+def variables(body: F.Body) -> tuple[int, ...]:
+    """The game's variables that the save has, on or off. Raises
+    :class:`~cdse.engine.save_file.UnknownSave` when more can't be put in."""
+    _held(body)
+    return _keys(body)
+
+
 def _keys(body: F.Body) -> tuple[int, ...]:
     return tuple(x.int(_KEY, 0) for x in _rows(body))
 
@@ -173,15 +182,23 @@ def missing(body: F.Body) -> tuple[Job, ...]:
     return tuple(j for j in JOBS if j.level not in on)
 
 
+def at_work(body: F.Body) -> set[int]:
+    """The jobs (FactionOperationKey) that the player's people are on."""
+    return set(_numbers(_list_of(
+        body, "FactionSaveData", "_factionNodeElementSaveDataList"),
+        "_operationKey"))
+
+
+def why_reward_waits(body: F.Body) -> str:
+    """That what a job gave has yet to be collected, or ""."""
+    return tr("save.save.camp_reward_waits") if _list_of(
+        body, "FactionSaveData", "_factionStoredOperationRewardList") else ""
+
+
 def _why_busy(body: F.Body) -> str:
     """Why the camp is to be left alone for now, or ""."""
-    if _AT_WORK & set(_numbers(_list_of(
-            body, "FactionSaveData", "_factionNodeElementSaveDataList"),
-            "_operationKey")):
-        return tr("save.save.camp_job_running")
-    if _list_of(body, "FactionSaveData", "_factionStoredOperationRewardList"):
-        return tr("save.save.camp_reward_waits")
-    return ""
+    return tr("save.save.camp_job_running") if _AT_WORK & at_work(body) \
+        else why_reward_waits(body)
 
 
 def why_not_full(body: F.Body, catalog: Catalog | None) -> str:

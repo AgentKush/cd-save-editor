@@ -1,9 +1,9 @@
 """The player's camp, a part of the save editor: the comrades and their jobs,
-the animals, and the houses of the DLC's.
+the animals, the houses of the DLC's, and the camp from above.
 
 What a save has and what can be changed is in ``cdse.engine.save_comrades``,
-``save_mounts`` and ``save_houses``. All of them are shown the way the mounts
-are.
+``save_mounts``, ``save_houses`` and ``save_buildings``. All but the plan are
+shown the way the mounts are.
 """
 from __future__ import annotations
 
@@ -20,13 +20,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cdse.engine import camp_plan as CP
 from cdse.engine import quest_edits as E
+from cdse.engine import save_buildings as BD
 from cdse.engine import save_comrades as CR
 from cdse.engine import save_houses as HO
 from cdse.engine import save_mounts as H
+from cdse.engine import save_place as L
 from cdse.engine import save_plot as PL
 from cdse.engine.game_data import Catalog
 from cdse.engine.save_editor import OpenSave
+from cdse.gui.pages.camp_canvas import CAN, NEW, NOT, THERE, CampCanvas, Mark
 from cdse.gui.pages.mounts_view import MountsView, _Portrait
 from cdse.gui.pages.people_canvas import Face
 from cdse.gui.pages.people_view import _QSS, _Row
@@ -35,7 +39,7 @@ from cdse.gui.pages.skill_tree_view import game_font, put_in_tab_order
 from cdse.gui.pages.widgets import Pictures, Task
 from cdse.i18n import tr, trn
 
-__all__ = ["CampView", "ComradesView", "HousesView"]
+__all__ = ["CampView", "ComradesView", "HousesView", "PlanView"]
 
 _HOW = {CR.HERE: "save.comrades.how_here", CR.SHOP: "save.comrades.how_shop",
         CR.GONE: "save.comrades.how_gone"}
@@ -59,10 +63,17 @@ class _Part(MountsView):
     """A list with a panel that has a picture, some sentences and buttons."""
 
     _NO_GAME, _LOADING = "save.camp.no_game", "save.camp.loading"
+    #: whether the panel has a picture
+    _PORTRAIT = True
 
     def __init__(self, pictures: Pictures):
         super().__init__(pictures)
         self.add_one.hide()
+
+    @property
+    def _chooser(self) -> QWidget:
+        """Where one of them is chosen."""
+        return self.list
 
     @staticmethod
     def _read(doc: OpenSave, cancelled: Callable[[], bool]) -> object | None:
@@ -106,9 +117,10 @@ class _Part(MountsView):
         top = QHBoxLayout(head)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(18)
-        picture = _Portrait(self)
-        picture.face = Face(name=shown.title, picture=shown.picture)
-        top.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
+        if self._PORTRAIT:
+            picture = _Portrait(self)
+            picture.face = Face(name=shown.title, picture=shown.picture)
+            top.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
         words = QVBoxLayout()
         words.setSpacing(3)
         words.addWidget(self._label(shown.title, 22))
@@ -134,7 +146,7 @@ class _Part(MountsView):
         put_in_tab_order(self)
         if inside:                          # what had it is gone
             next((b for b in self.does if b.isEnabled()),
-                 self.list).setFocus()
+                 self._chooser).setFocus()
 
     def _undo(self, card: str, name: str) -> None:
         self._do(lambda: self._doc.undo(f"{card}|{name}"))
@@ -402,11 +414,218 @@ class HousesView(_Part):
             self.told.emit(trn("save.houses.told_all", len(keys)))
 
 
-COMRADES, HOUSES = "comrades", "houses"
+class PlanView(_Part):
+    """The camp from above. What is there, and what can be built, is chosen
+    on it."""
+
+    _READING = "save.plan.reading"
+    _PORTRAIT = False
+
+    def __init__(self, pictures: Pictures):
+        self.canvas = CampCanvas()
+        self.canvas.setAccessibleName(tr("save.plan.help"))
+        #: which camp is shown, "" for the one where the camp is
+        self._at = ""
+        super().__init__(pictures)
+        self.canvas.chosen.connect(self._choose)
+
+    @property
+    def _chooser(self) -> QWidget:
+        return self.canvas
+
+    def _build(self) -> None:
+        super()._build()
+        self._side.hide()
+        row = self._pages.widget(1).layout()
+        self._panel = row.itemAt(1).widget()
+        row.insertWidget(0, self.canvas, 1)
+        row.setStretch(2, 0)
+        inside = self._panel.layout()
+        camps = QHBoxLayout()
+        camps.setSpacing(4)
+        self.camps: dict[str, QPushButton] = {}
+        for name in CP.PLANS:
+            b = self._button(tr(CP.NAMES[name]), "tab", 13, 30)
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.clicked.connect(lambda _c=False, n=name: self.show_camp(n))
+            camps.addWidget(b)
+            self.camps[name] = b
+        camps.addStretch(1)
+        inside.insertLayout(0, camps)
+        self._help = self._label(tr("save.plan.help"), 12, "dim")
+        inside.addWidget(self._help)
+        self.top_all.setText(tr("save.plan.build_all"))
+        self.top_all.clicked.disconnect()
+        self.top_all.clicked.connect(self._build_all)
+        inside.addWidget(self.top_all)
+        inside.setContentsMargins(16, 8, 8, 10)
+
+    def resizeEvent(self, event) -> None:
+        self._panel.setFixedWidth(max(250, min(380, self.width() * 3 // 10)))
+        super().resizeEvent(event)
+
+    @staticmethod
+    def _read(doc: OpenSave, cancelled: Callable[[], bool]) -> object | None:
+        doc.open_plan(cancelled)
+        return doc
+
+    def forget(self) -> None:
+        super().forget()
+        self._at = ""
+
+    def _use_art(self, art, catalog) -> None:
+        super()._use_art(art, catalog)
+        self.canvas.family = self.family
+
+    # -- what is there --------------------------------------------------
+
+    @property
+    def camp(self) -> str:
+        """The camp that is shown."""
+        now = self._doc.camp_place.spot
+        return self._at or (now or L.HILL).name
+
+    def _here(self) -> bool:
+        """Whether that is where the camp is."""
+        now = self._doc.camp_place.spot
+        return now is not None and now.name == self.camp
+
+    def _level(self) -> int:
+        """The level of the first camp with the changes."""
+        return len(BD.LEVELS) if self._doc.camp_change \
+            else self._doc.buildings.level()
+
+    def _how(self, name: str) -> tuple[str, str]:
+        """How a spot is drawn, and what is said of it."""
+        doc = self._doc
+        if name == CP.CAMP and self.camp == L.HILL.name:
+            n = self._level()
+            return THERE if n else NOT, tr(
+                "save.plan.how_level", n=n, most=len(BD.LEVELS))
+        if name in (CP.CAMP, CP.TRAINING, CP.HOUSE):
+            here = self.camp == L.HILL.name if name == CP.HOUSE \
+                and doc.house_stayed and not doc.moves_house \
+                else self._here() or name == CP.TRAINING \
+                and self.camp == L.HILL.name and self._level()
+            new = here and name == CP.HOUSE and doc.moves_house
+            return (NEW if new else THERE, tr(
+                "save.plan.how_new" if new else "save.plan.how_there")) \
+                if here else (NOT, tr("save.plan.how_away"))
+        # the first farm and the ranch stay when the camp moves on
+        if not self._here() and L.CITY.name in BD.BUILDINGS[name].jobs \
+                and (doc.camp_place.spot is not None
+                     and name != "farm2"):
+            return NOT, tr("save.plan.how_away")
+        if doc.buildings.has(name):
+            return THERE, tr("save.plan.how_there")
+        if doc.buildings.builds(name):
+            return NEW, tr("save.plan.how_new")
+        return (NOT, tr("save.plan.how_not")) if doc.why_not_building(name) \
+            else (CAN, tr("save.plan.how_can"))
+
+    def _open(self) -> list[str]:
+        """The buildings of this camp that can be built and aren't yet."""
+        return [n for n in CP.SPOTS[self.camp] if n in BD.BUILDINGS
+                and self._how(n)[0] == CAN]
+
+    def refresh(self) -> None:
+        if self.edits is None or self._pages.currentIndex() != 1:
+            return
+        camp = self.camp
+        self.camps[camp].setChecked(True)
+        spots = CP.SPOTS[camp]
+        if self._card not in spots:
+            self._card = next(iter(self._open()), CP.CAMP)
+        marks = {}
+        for name in spots:
+            how, _text = self._how(name)
+            shown = (0,) if how in (THERE, NEW) else ()
+            if name == CP.CAMP and camp == L.HILL.name \
+                    and (n := self._level()) < len(BD.LEVELS):
+                shown = tuple(range(1, n + 1))
+            marks[name] = Mark(tr(CP.NAMES[name]), how, shown)
+        self.canvas.show_plan(self._doc.plans[camp])
+        self.canvas.show_marks(marks, self._card)
+        self.top_all.setEnabled(bool(self._open()))
+        self._show_panel()
+
+    def _shown(self) -> _Shown:
+        name, doc = self._card, self._doc
+        how, says = self._how(name)
+        lines, buttons, below = (), [], []
+        if name in BD.BUILDINGS:
+            on = doc.buildings.builds(name)
+            away = says == tr("save.plan.how_away")
+            if not doc.buildings.has(name) and not away:
+                why = doc.why_not_building(name)
+                buttons.append((
+                    tr("save.plan.undo" if on else "save.plan.build"),
+                    lambda: self._do(lambda: doc.set_building(name, not on)),
+                    on or not why))
+                if why and not on:
+                    below.append((why, "bad"))
+                below.append((tr("save.plan.pays", n=doc.buildings.pays(
+                    name, self.camp)), ""))
+                below.append((tr("save.plan.fixed"), "dim"))
+                below.append((tr(UNTRIED), "dim"))
+            elif not away:
+                below.append((tr("save.plan.fixed"), "dim"))
+        elif name == CP.CAMP and self.camp == L.HILL.name:
+            if doc.camp_place.why:
+                below.append((doc.camp_place.why, ""))
+            if self._level() < len(BD.LEVELS):
+                below.append((tr("save.plan.bigger"), "dim"))
+        elif name == CP.HOUSE:
+            if doc.house_stayed:
+                on = doc.moves_house
+                buttons.append((
+                    tr("save.plot.undo" if on else "save.plot.move"),
+                    lambda: self._do(lambda: doc.move_house(not on)), True))
+                below += [(tr("save.plot.why"), ""),
+                          (tr("save.plot.about"), "dim"),
+                          (tr(UNTRIED), "dim")]
+            elif how == THERE:
+                below.append((tr("save.houses.furnish"), "dim"))
+        elif how == THERE:
+            below.append((tr("save.plan.nothing"), "dim"))
+        return _Shown(tr(CP.NAMES[name]), "", says, lines,
+                      tuple(buttons), tuple(below))
+
+    # -- what is asked for ------------------------------------------------
+
+    def _choose(self, name: str) -> None:
+        self._card = name
+        self.refresh()
+
+    def show_camp(self, name: str) -> None:
+        """Show this one of the two camps."""
+        self._at = name
+        self.refresh()
+
+    def go_to(self, card: str) -> None:
+        """Show what a change is on."""
+        name = CP.HOUSE if card == PL.CARD else card.removeprefix(BD.CARD)
+        if self._doc is not None and name not in CP.SPOTS[self.camp]:
+            self._at = next(c for c in CP.PLANS if name in CP.SPOTS[c])
+        super().go_to(name)
+
+    def _build_all(self) -> None:
+        names = self._open()
+
+        def build() -> None:
+            for name in names:
+                self._doc.set_building(name)
+        if self._do(build):
+            self.canvas.setFocus()          # the button is off now
+
+
+COMRADES, HOUSES, PLAN = "comrades", "houses", "plan"
 #: the parts, in the order of their tabs
 _PARTS = {COMRADES: "save.camp.tab_comrades", H.PETS: "save.camp.tab_pets",
           H.FARM: "save.camp.tab_farm", H.FISH: "save.camp.tab_fish",
-          H.INSECTS: "save.camp.tab_insects", HOUSES: "save.camp.tab_houses"}
+          H.INSECTS: "save.camp.tab_insects", HOUSES: "save.camp.tab_houses",
+          PLAN: "save.camp.tab_plan"}
 
 
 class _Animals(MountsView):
@@ -458,6 +677,7 @@ class CampView(QWidget):
             self.tabs[name] = b
             v = ComradesView(pictures) if name == COMRADES else \
                 HousesView(pictures) if name == HOUSES else \
+                PlanView(pictures) if name == PLAN else \
                 _Animals(pictures, group=name)
             v.changed.connect(self.changed)
             v.said.connect(self.said)
@@ -525,6 +745,8 @@ class CampView(QWidget):
             return H.PETS
         if card.startswith(CR.CARD):
             return COMRADES
+        if card.startswith(BD.CARD):
+            return PLAN
         if card.startswith(HO.CARD) or card == PL.CARD:
             return HOUSES
         if card.startswith(H.CARD) and self._mounts() is not None \

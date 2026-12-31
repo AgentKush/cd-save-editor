@@ -59,6 +59,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from cdse.engine import camp_plan as CP
 from cdse.engine import dlc_gate
 from cdse.engine import journal_tables as J
 from cdse.engine import map_tables as W
@@ -67,6 +68,7 @@ from cdse.engine import quest_edits as QE
 from cdse.engine import quest_finish as Q
 from cdse.engine import save_alerts as A
 from cdse.engine import save_bag as B
+from cdse.engine import save_buildings as BD
 from cdse.engine import save_builds as V
 from cdse.engine import save_camp as C
 from cdse.engine import save_comrades as CR
@@ -780,6 +782,10 @@ class OpenSave:
         #: the comrades and the DLC's houses, once :meth:`open_camp` read them
         self.comrades: CR.ComradeEdits | None = None
         self.houses: HO.HouseEdits | None = None
+        #: the camp's buildings, and both camps from above, once
+        #: :meth:`open_plan` read them
+        self.buildings: BD.BuildingEdits | None = None
+        self.plans: Mapping[str, CP.Plan] = {}
         #: character -> the list of what they wear
         self._wearers: dict[int, tuple] = {}
         #: character -> where the bare hands are, if they are there, and the
@@ -869,6 +875,16 @@ class OpenSave:
                     self._body, houses, self._edits,
                     self.dlc_access(*HO.DLC_TABLES), journal.is_known)
         return self.comrades is not None
+
+    def open_plan(self, cancelled: Callable[[], bool] = lambda: False
+                  ) -> BD.BuildingEdits:
+        """Read the camp's buildings and draw the camps, as :meth:`open_map`
+        does the map."""
+        with _one_reader(cancelled):
+            self.plans = CP.load_plans(self._catalog, cancelled)
+            if self.buildings is None:
+                self.buildings = BD.BuildingEdits(self._body, self._edits)
+        return self.buildings
 
     def place_name(self, place: int) -> str:
         """What a place that the camp's people can work at is called."""
@@ -1983,6 +1999,17 @@ class OpenSave:
             raise SaveProblem(why)
         self.houses.set(key, on)
 
+    def why_not_building(self, name: str) -> str:
+        """Why a building of the camp can't be built, or ""."""
+        return self.buildings.why_not(name, self.camp_place, self.camp_change)
+
+    def set_building(self, name: str, on: bool = True) -> None:
+        """Have a building of the camp, or not after all. Raises
+        :class:`SaveProblem`."""
+        if on and (why := self.why_not_building(name)):
+            raise SaveProblem(why)
+        self.buildings.set(name, on)
+
     @property
     def house_stayed(self) -> bool:
         """Whether the camp is in the city and the player's house at it isn't,
@@ -2816,6 +2843,11 @@ class OpenSave:
                     "save.houses.change", name=self.place_name(house.place)),
                     card))
                 continue
+            if card.startswith(BD.CARD):
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.plan.change", name=tr(
+                        CP.NAMES[card.removeprefix(BD.CARD)])), card))
+                continue
             if card == PL.CARD:
                 out.append(Change(f"{card}|{name}", tr(
                     "save.plot.change"), card))
@@ -2963,7 +2995,12 @@ class OpenSave:
             out.append(tr("save.plot.title"))
             self.move_house(False)
         for card, name in list(self._edits):
-            if name == HO.BUILD and self.houses is not None:
+            if name == BD.ON:
+                what = card.removeprefix(BD.CARD)
+                if self.why_not_building(what):
+                    out.append(tr(CP.NAMES[what]))
+                    self.buildings.set(what, False)
+            elif name == HO.BUILD and self.houses is not None:
                 key = int(card.removeprefix(HO.CARD))
                 # save() says why when it is the DLC
                 if not self.dlc_access(*HO.DLC_TABLES).why \
@@ -3883,7 +3920,7 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
     gone = {x.path for x in leaving}        # these go as a whole
     for (card, name), value in edits.items():
         if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD,
-                            FI.CARD, CR.CARD, HO.CARD)) \
+                            FI.CARD, CR.CARD, HO.CARD, BD.CARD)) \
                 or card in (C.CARD, L.CARD, B.CARD, TM.CARD, SEEN,
                             H.PLACES, PL.CARD):
             continue
@@ -3949,6 +3986,8 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         wanted |= C.turn_on(body, doc.mounts.lost_keys())
     if doc.houses is not None:
         doc.houses.write(body, edits, wanted)
+    if doc.buildings is not None:
+        doc.buildings.write(body, edits, wanted)
     if doc.moves_house:
         # after what makes the list of the areas longer
         for at, (old, new) in PL.put(body).items():
