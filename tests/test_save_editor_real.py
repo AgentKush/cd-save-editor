@@ -18,8 +18,10 @@ import pytest
 from cdse.engine import game_data as D
 from cdse.engine import save_editor as S
 from cdse.engine import save_file as F
+from cdse.engine import save_gear as G
 from cdse.engine import save_items as I
 from cdse.engine.dlc_gate import DlcAccess
+from cdse.i18n import tr
 
 pytestmark = pytest.mark.save_editor
 
@@ -153,14 +155,22 @@ def test_what_can_be_added_on_the_whole_item_table(cat, known):
     for k, o in known.items.items():
         e = cat.entry(D.ITEMS, k)
         r = cat.item_fields(k, I._ADD_FIELDS, dlc=e.dlc)
-        rule = I.rule(cat, k, there)
+        # only gear of the story goes elsewhere, and it says that it is
+        story = o.origin == tr("save.save.origin_story")
+        rule = I.rule(cat, k, there, worn=story)
         assert o.dlc == I.needs_dlc(cat, k) and cat.is_named(k)
         assert sources.get(k) or o.origin or o.warning
         assert r["_itemType"] not in I._CREATURES
         assert not r["_isPreorderItem"] and not r["_moneyTypeDefine"]["flag"]
-        assert I._home(r) == S.BAG and k not in I.LEFT_ALONE
-        assert not any("Quest" in groups[g] or groups[g] in I._MONEY_GROUPS
-                       for g in r["_itemGroupInfoList"])
+        assert o.place == I._home(r) and k not in I.LEFT_ALONE
+        assert o.place == S.BAG or story and o.place == I.QUEST_BAG
+        mine = {groups[g] for g in r["_itemGroupInfoList"]}
+        assert not mine & set(I._MONEY_GROUPS)
+        # of the quests' things only what can be worn
+        if story or any("Quest" in g for g in mine):
+            assert story or o.origin == tr("save.save.origin_contribution")
+            assert o.stack == 1 and any(
+                G.fit(cat, k, who).slots for who in G.NAMES)
         # the editor could change it the same way once it is in the bag
         assert o.stack == max(1, rule.stack) and o.refine == rule.refine
         assert o.level <= o.refine
@@ -168,8 +178,7 @@ def test_what_can_be_added_on_the_whole_item_table(cat, known):
     title = cat.item_title
     offered = {title(k) for k in known.items}
     assert not offered & {
-        "Bespoke Visione", "Guard Visione", "Military Visione",
-        "Prototype Visione", "A.T.A.G. Emergency Power Device", "Gold Bar",
+        "A.T.A.G. Emergency Power Device", "Gold Bar",
         "Abyss Artifact", "Copper", "Rat", "Bass", "Blue Lobster",
         "Ancient Relic", "Shattered Ancient Relic"}
     assert {"Iron Ore", "Braised Meat", "Sydmon Sword", "Pickaxe",
@@ -180,7 +189,11 @@ def test_what_can_be_added_on_the_whole_item_table(cat, known):
             "Mask", "Sigil of Valor"} <= offered
     assert not offered & {
         "Bundle of Arrows", "Rough Tree Branch", "Lattice Timber Fence",
-        "Golden Tench Sighting", "Lightning Bolt Plate Armor"}
+        "Golden Tench Sighting"}
+    # a quest looks for it, and it says so
+    assert "quest looks" in next(
+        o.warning for k, o in known.items.items()
+        if title(k) == "Lightning Bolt Plate Armor")
     helm = known.items[1000380]
     assert title(1000380) == "Plate Helm of the Shadows"
     assert helm == I.Offer(1000380, 1, 10, 3, 1, (1002794,), False,
