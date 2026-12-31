@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import time
 
 import pytest
@@ -46,6 +48,42 @@ def test_a_slow_moment_is_written_down(app, tmp_path, monkeypatch):
     assert worst["ms"] >= 390
     # the test isn't the app's, so only the innermost call is told
     assert "a_slow_thing" in str(worst["doing"])
+
+
+def test_it_keeps_nothing_of_what_it_looks_at(app, tmp_path, monkeypatch):
+    """A painter that lives on after its paintEvent makes Qt crash."""
+    class Painter:
+        gone_on = None
+
+        def __del__(self):
+            Painter.gone_on = threading.get_ident()
+
+    def paint():
+        p = Painter()
+        end = time.perf_counter() + .002
+        while time.perf_counter() < end:
+            pass
+        return bool(p)
+    monkeypatch.setattr(watch, "_TICK", 0)
+    monkeypatch.setattr(watch, "_LOOK", .0002)
+    monkeypatch.setenv(watch.ENV, str(tmp_path / "watch.jsonl"))
+    looked = []
+    stacks = watch._stacks
+    monkeypatch.setattr(watch, "_stacks",
+                        lambda room: looked.append(1) or stacks(room))
+    w = watch.start(app)
+    often = sys.getswitchinterval()
+    sys.setswitchinterval(.0005)
+    try:
+        for _ in range(1000):
+            Painter.gone_on = None
+            paint()
+            assert Painter.gone_on == threading.get_ident()
+    finally:
+        sys.setswitchinterval(often)
+        w.stop()
+        w.join(5)
+    assert len(looked) > 50
 
 
 def test_nobody_is_watched_who_did_not_ask(app, monkeypatch):

@@ -32,5 +32,6 @@ def start(app: object) -> None:
 
 
 def collect() -> None:
-    """Now, on a thread that the player waits for anyway."""
+    """Now, when the player waits anyway. Only on the window's own thread:
+    what goes may be parts of the window."""
     gc.collect()

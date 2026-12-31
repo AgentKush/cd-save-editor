@@ -1030,7 +1030,6 @@ class SaveEditorPage(QWidget):
             catalog = self._catalog
 
         def work(task: Task) -> tuple:
-            garbage.collect()               # of the save that was open
             cat, why = catalog, ""
             if cat is not None and (dlc_gate.changed(cat)
                                     or D.speaks_another(cat)):
@@ -1068,6 +1067,7 @@ class SaveEditorPage(QWidget):
         self._wait_text(tr("save.page.opening_save"),
                         "" if catalog or not game else
                         tr("save.page.opening_first_time"))
+        garbage.collect()                   # of the save that was open
         self._run(work, self._opened)
 
     def _opened(self, task: Task) -> None:
@@ -2410,6 +2410,7 @@ class SaveEditorPage(QWidget):
                    if (t := v.loading) is not None and t not in names}
         waits = [t.over for t in (*reading.values(), *names)]
         text = tr("save.page.saving")
+        garbage.collect()
 
         def work(task: Task) -> tuple[S.OpenSave, S.Backup]:
             # not two at the game's files
@@ -2417,7 +2418,6 @@ class SaveEditorPage(QWidget):
                 over.wait()
             if reading:
                 task.progress.emit(0, text)
-            garbage.collect()
             return S.save(doc)
         self._write(
             tr("save.page.saving_waits",
