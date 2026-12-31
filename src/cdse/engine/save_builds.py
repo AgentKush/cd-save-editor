@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from cdse.engine.save_gear import DAMIANE, GREATAXE, KLIFF, OONGKA
+from cdse.engine.save_gear import DAMIANE, KLIFF, OONGKA
 
 __all__ = ["BUILDS", "Build", "Outcome", "Piece", "builds_for"]
 
@@ -198,8 +198,8 @@ BUILDS = (
         Piece(RING, 8506), Piece(RING_2, 391518536)), (DAMIANE,)),
     Build("whirlwind", "Game8", 2026, 5,
           "https://game8.co/games/Crimson-Desert/archives/591811", (
-        Piece(GREATAXE, 500005, (_DESTRUCTION, _SWIFT, 1003291, _RELENTLESS,
-                                 1002592)),
+        Piece(WEAPON, 500005, (_DESTRUCTION, _SWIFT, 1003291, _RELENTLESS,
+                               1002592)),
         Piece(TWO_HANDS, 400000, (_DESTRUCTION, _SWIFT, _INSIGHT, 1003291,
                                   1003699)),
         Piece(HELM, 101101, (_GOURMET,)),
@@ -216,8 +216,8 @@ BUILDS = (
         # his own from the start, which can't be added
         Piece(BOW, 1675016612, (_INSIGHT, _INSIGHT, _INSIGHT, 1002924,
                                 _ARROWS)),
-        Piece(GREATAXE, 250021, (_INSIGHT, _INSIGHT, 1002592, 1003291,
-                                 _CROW)),
+        Piece(WEAPON, 250021, (_INSIGHT, _INSIGHT, 1002592, 1003291,
+                               _CROW)),
         Piece(HELM, 1000992, (_GOURMET,)),
         Piece(CHEST, 1000953, (_ERUPTION, _JUDGMENT, _VIGOR)),
         Piece(GLOVES, 1000985, (_SWIFT, _SWIFT)),

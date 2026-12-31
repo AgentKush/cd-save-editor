@@ -90,6 +90,7 @@ from cdse.gui.pages.people_view import PeopleView
 from cdse.gui.pages.skill_tree_view import SkillTreeView
 from cdse.gui.pages.slot_art import SlotArt
 from cdse.gui.pages.socket_dialog import SocketDialog
+from cdse.gui.pages.stats_view import told
 from cdse.gui.pages.widgets import (
     CardGrid,
     ItemPicker,
@@ -200,6 +201,8 @@ class SaveEditorPage(QWidget):
         #: the empty slot of the worn gear that the lists are for, or None:
         #: they show all there is
         self._for: int | None = None
+        #: what gear gives in this game, None when it couldn't be read
+        self._book: Z.Book | None = None
         self._put_back: tuple | None = None     # what was discarded
         self._tasks: list[Task] = []            # the one at work, or none
         self._then: Callable[[Task], None] | None = None
@@ -1060,8 +1063,15 @@ class SaveEditorPage(QWidget):
                 doc.read_ahead()
             except Exception as e:  # noqa: BLE001 - it is read when needed
                 _log("not read ahead", e)
+            try:                            # for what a click on gear shows
+                book = Z.load(cat)
+            except D.LoadCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 - the gear works without
+                _log("stats not read", e)
+                book = None
             return doc, cat, "\n".join(filter(None, (danger, why))), \
-                S.game_running()
+                S.game_running(), book
 
         self._say("")
         self._wait_text(tr("save.page.opening_save"),
@@ -1075,7 +1085,8 @@ class SaveEditorPage(QWidget):
             self._go(SLOTS)
             self._failed(task.error, tr("save.page.save_not_opened"))
             return
-        doc, cat, why, running = task.result
+        doc, cat, why, running, book = task.result
+        self._book = book
         if cat is None or cat is not self._catalog:
             self._catalog = cat
             self._pictures.use(cat)
@@ -1323,7 +1334,7 @@ class SaveEditorPage(QWidget):
         self._move.setVisible(back or self._part() == BAG
                               and row != MONEY_ROW and not (
             it is None and self._for is not None) and not (
-            it is not None and row >= SPECIAL_ROW))
+            it is not None and (it.only_shown or row >= SPECIAL_ROW)))
         self._move.setEnabled(it is not None)
         self._show_deeds()
         n = len(doc.leftovers) if kind in _PLACES and not self._no_items \
@@ -1372,7 +1383,8 @@ class SaveEditorPage(QWidget):
             n = len(found)
             if kind == BAG and not looked and self._for is None:
                 # as many as fill its slots
-                n = sum(not SPECIAL_ROW <= e.key < WORN_ROW for e in found)
+                n = len(self._doc.bag) + sum(
+                    e.key == MONEY_ROW for e in found)
             text = tr("save.page.kind_with_number", part=tr(_KINDS[kind]),
                       n=f"{n:,}")
             if kind in self._place_buttons:
@@ -1441,6 +1453,7 @@ class SaveEditorPage(QWidget):
         self._say("")
         if task.error is not None:
             _log("stats not read", task.error)
+        self._book = task.result
         self._worn.stats.read(catalog, task.result)
         if self._worn.on_stats:
             self._worn.stats.show_worn()
@@ -1640,7 +1653,8 @@ class SaveEditorPage(QWidget):
             elif it.only_shown or own and (card.startswith(H.RIDDEN) or
                                            not it.worn):
                 # in the language of now
-                note = tr("save.save.item_only_shown" if it.only_shown else
+                note = "" if it.only_shown and it.settings else tr(
+                    "save.save.item_only_shown" if it.only_shown else
                           "save.save.item_worn" if it.worn else
                           "save.save.item_taken_off")
             about = tr("save.page.wearing_next" if it.worn and not own else
@@ -1657,10 +1671,11 @@ class SaveEditorPage(QWidget):
             elif it.id in {x.id for x in doc.making_room()}:
                 about = tr("save.page.moves_for_rewards")
             if it.added:
-                if not it.worn:
+                if not it.worn and not it.only_shown:
                     about = tr("save.page.new_in_storage" if it.stored else
                                "save.page.new_in_bag")
                 note = "" if it.settings or doc.most_sockets(card) else \
+                    note if it.only_shown else \
                     tr("save.page.nothing_to_choose")
                 notes = (it.about,) if it.about else ()
             shown = doc.shown(it)
@@ -1693,6 +1708,12 @@ class SaveEditorPage(QWidget):
                 else self._slot_hint())
         else:
             self._editor.show_record(m, {})
+            self._tell()
+
+    def _tell(self) -> None:
+        """What the chosen thing gives, under what can be changed on it."""
+        it = self._doc.item(self._card())
+        self._editor.tell(told(self._book, it) if it is not None else None)
 
     def _dress(self) -> None:
         if self._kind == BAG and self._card() == S.MONEY:
@@ -1731,7 +1752,7 @@ class SaveEditorPage(QWidget):
     def _after_edit(self) -> None:
         """Bring everything on screen in step with the changes."""
         now = self._doc.changes()
-        if self._for is not None and self._doc.wearing(self._for) is not None:
+        if self._for is not None and self._doc.taken(self._for):
             self._look_at_all()             # something is in it now
         self._camp_said = self._camp_said and self._doc.moves_camp
         n = len(now)
@@ -1774,6 +1795,7 @@ class SaveEditorPage(QWidget):
         elif m is not None:
             self._dress()
             self._editor.refresh(m, {})
+            self._tell()
         if self._kind == SKILLS:
             self._skills.refresh()
         elif self._kind == MOUNTS:
@@ -1940,8 +1962,10 @@ class SaveEditorPage(QWidget):
             if slot is not None:
                 self._say(tr("save.page.added_and_worn", item=it.title))
                 return
-            self._say(tr("save.page.added_to_storage" if it.stored else
-                         "save.page.added_to_bag", item=it.title))
+            self._say(tr("save.page.goes_to_place", item=it.title, place=tr(
+                "save.page.key_items")) if it.only_shown else
+                tr("save.page.added_to_storage" if it.stored else
+                   "save.page.added_to_bag", item=it.title))
 
     def change_sockets(self) -> None:
         """Ask what is to be in the sockets of what is chosen."""

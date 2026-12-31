@@ -82,7 +82,8 @@ folder: `%LOCALAPPDATA%\cdumm\save_backups`.
 - It gives no preorder, store or promotion items.
 - Things of a DLC are only for those who own it. For everyone else they are
   locked, and the app says why.
-- "Add an item" has no quest items and no money.
+- "Add an item" has the gear that quests, the story and contribution give,
+  but no other quest items and no money.
 - It installs no mods. The game gives a bag 240 slots at most. For 1,000 it
   needs a mod: the app saves that as a file, and you add it to CDUMM. While it
   is on, the app uses all of its slots. On a Mac there is no way to use it yet.

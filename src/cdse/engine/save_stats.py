@@ -31,7 +31,7 @@ from cdse.engine.game_data import Catalog, LoadCancelled, MakerError
 logger = logging.getLogger(__name__)
 
 __all__ = ["ATTACK", "DEFENSE", "GUARD", "LEVELS", "RESISTANCES", "Book",
-           "Held", "Piece", "Sheet", "Stat", "load", "sheet"]
+           "Held", "Own", "Piece", "Sheet", "Stat", "load", "own", "sheet"]
 
 ATTACK, DEFENSE, GUARD = 1000002, 1000003, 1000043
 CRITICAL, ATTACK_SPEED, SPEED = 1000007, 1000010, 1000011
@@ -91,6 +91,15 @@ class Sheet:
     #: the attack without a weapon, which ``always`` only has when nothing is
     #: in the hand
     attack: tuple[Stat, ...] = ()
+
+
+@dataclass(frozen=True)
+class Own:
+    """What one item gives by itself, only what isn't zero."""
+
+    stats: tuple[Stat, ...] = ()
+    #: what else it does, in the game's words
+    effects: tuple[str, ...] = ()
 
 
 @dataclass
@@ -409,6 +418,20 @@ def load(catalog: Catalog | None) -> Book | None:
                                type(e).__name__, e)
                 _KNOWN[catalog] = None
         return _KNOWN[catalog]
+
+
+def own(book: Book, key: int, refine: int = 0) -> Own:
+    """What one item gives at this refine level, without its sockets."""
+    s = book.of(key, refine)
+    first = ATTACK, DEFENSE, GUARD
+    return Own(
+        (*(x for x in _stats(book, s, (
+            *first, *sorted(s.flat.keys() - {*first, *LEVELS}), *LEVELS))
+            if x.value and x.name),
+         *(book.resistance(buff, sum(n for (b, _s), n in s.buffs.items()
+                                     if b == buff))
+           for buff in RESISTANCES if any(b == buff for b, _s in s.buffs))),
+        tuple(dict.fromkeys(filter(None, book._effects(s)))))
 
 
 def sheet(book: Book, worn: Iterable[Piece]) -> Sheet:

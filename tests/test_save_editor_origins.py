@@ -307,7 +307,7 @@ def offers(monkeypatch, ways=(), *, memo="", sources=(), awaited=(),
         return None if unread else found
     monkeypatch.setattr(O, "read", read)
     known = I._read_offers(Catalog())
-    assert asked == [{ONE}]
+    assert asked == [{ONE, Y.HONOR}]    # that is a reward
     return known.items.get(ONE) or known.whys[ONE]
 
 
@@ -319,6 +319,16 @@ def test_what_normal_play_gives_is_offered(monkeypatch, way, said):
     got = offers(monkeypatch, [way, O.WORN])
     assert said in got.origin and not got.warning
     assert got.refine == 10
+
+
+def test_what_a_quest_waits_for_has_a_warning(monkeypatch):
+    got = offers(monkeypatch, [O.QUEST], awaited=[ONE])
+    assert "quest gives this" in got.origin
+    assert "quest looks for" in got.warning and "quest" in got.careful
+    # that alone doesn't say that a quest gives it
+    got = offers(monkeypatch, [O.CHEST], awaited=[ONE])
+    assert not got.origin and "unknown" in got.careful
+    assert "couldn't find" in got.warning and "quest looks" in got.warning
 
 
 @pytest.mark.parametrize(("ways", "sources", "said"), [
@@ -339,7 +349,6 @@ def test_a_finished_one_nothing_gives_has_a_warning(monkeypatch, ways,
     ({"ways": [O.QUEST], "bought": [ONE]}, "promotion"),
     ({"ways": [O.QUEST], "sources": ["Drops_Reward_DLC01_1"]}, "promotion"),
     ({"ways": [O.WORN], "memo": "트위치 보상"}, "promotion"),
-    ({"ways": [O.QUEST], "awaited": [ONE]}, "get stuck"),
     ({"ways": [O.CRAFT], "memo": "미니 게임용 - 제작 가능하거나 지급하면 안됨"},
      "aren't meant to have"),
     ({"ways": [O.QUEST], "memo": "사막 표지석 퀘스트용"}, "a quest item"),

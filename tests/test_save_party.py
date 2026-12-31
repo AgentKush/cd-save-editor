@@ -42,6 +42,8 @@ TYPES = [(name, [*fields, ("_useItemReserveSlotSaveList", Y.OBJ, 6, 0)])
          if name == "MercenarySaveData" else (name, fields)
          for name, fields in MOUNTS]
 #: a greataxe, which takes the slot of the shield too, and his big hammer
+#: The game remembers the greataxe as the last one in his hands: it is in the
+#: bag too, with the same number.
 GREAT, HAMMER, AXES, HEAVY = 960, 961, 9006, 9007
 ALL = (Y.HIS, Y.HERS, 2278589063)
 
@@ -72,7 +74,7 @@ class Tables(L.Catalog):
         if key == O:
             slots[0] = [Y.BLADE, AXES]
             slots[1] = [Y.BLADE]
-            slots[22] = [AXES]
+            slots[22] = [Y.BLADE, AXES]
         return {"_list": [{"m0": {"m0": kinds, "m2": at}}
                           for at, kinds in slots.items()]}
 
@@ -90,6 +92,8 @@ def member(who: int, *gear, no: int = 500, held=()) -> tuple[str, dict]:
 HER = (Y.item(Y.SWORD, 60, 1, 0, 2), Y.item(Y.RING, 61, 1, 10))
 AXE = (Y.item(Y.SWORD, 70, 1, 0), Y.item(Y.SWORD, 71, 1, 1),
        Y.item(GREAT, 72, 1, 22), Y.item(G.FISTS[O], 73, 1, G.TWO_HANDS))
+MINE = Y.item(GREAT, 72, 1, 7)
+BOTH = (Y.item(GREAT, 72, 1, 0, 5), AXE[3])
 
 
 def body(party, bag=(), gear=(), waiting=(), chest=None) -> bytes:
@@ -144,6 +148,7 @@ def test_who_is_there(folder):  # noqa: F811
     assert on(doc, D) == [(0, Y.SWORD), (10, Y.RING)]
     # without the bare hands
     assert on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD), (22, GREAT)]
+    # nowhere else, so it isn't only remembered
     assert doc.wearing(G.spot(O, 22)).key == GREAT and not doc._ridden
     # one that can't be told apart isn't touched
     assert made(folder, [member(D, *HER), member(D, no=600)]).wearers == (1,)
@@ -153,7 +158,7 @@ def test_who_is_there(folder):  # noqa: F811
 
 def test_each_puts_on_and_takes_off(folder):  # noqa: F811
     doc = made(folder, [member(D, *HER), member(O, *AXE)], [
-        Y.item(Y.SWORD, 21, 1, 0, 4), Y.item(Y.RING, 22, 1, 1)],
+        Y.item(Y.SWORD, 21, 1, 0, 4), Y.item(Y.RING, 22, 1, 1), MINE],
         [worn(Y.SWORD, 11, 0)])
     was = everything(doc)
     ring = doc.wear_slots("bag/1", D)
@@ -165,8 +170,10 @@ def test_each_puts_on_and_takes_off(folder):  # noqa: F811
     assert everything(done) == was
     assert on(done, D) == [(0, Y.SWORD), (10, Y.RING), (11, Y.RING)]
     assert done.wearing(G.spot(D, 0)).refine == 4
-    assert on(done, 1) == [(0, Y.SWORD)] and len(on(done, O)) == 3
-    assert [(it.key, it.refine) for it in done.bag] == [(Y.SWORD, 2)]
+    assert on(done, 1) == [(0, Y.SWORD)] and len(on(done, O)) == 2
+    assert [(it.key, it.refine) for it in done.bag] == [
+        (Y.SWORD, 2), (GREAT, 0)]
+    assert done._last_held.keys() == {72}   # nobody touched it
     # the list is in the order of the slots
     path = done._wearers[D]
     assert [x.int("_slotNo") for x in S._part_at(
@@ -205,14 +212,14 @@ def test_something_of_anothers_has_to_come_off_first(folder):  # noqa: F811
 
 
 def test_what_fits_whom(folder):  # noqa: F811
-    assert G.fit(CATALOG, GREAT, O).slots == (G.spot(O, 22),)
+    assert G.fit(CATALOG, GREAT, O).slots == (G.spot(O, 0),)
     assert not G.fit(CATALOG, GREAT).slots
     assert G.fit(CATALOG, Y.SWORD, O).slots == (G.spot(O, 0), G.spot(O, 1))
     assert G.fit(CATALOG, Y.SWORD, D).slots == (G.spot(D, 0),)
     # the cap is only made for her
     assert G.goes_in(CATALOG, Y.HELM, G.spot(D, 3))
     assert "Oongka" in G.fit(CATALOG, Y.HELM, O).why
-    # his greataxe takes no slot of what is in his hands
+    # what the game remembers takes no slot
     assert not G.takes_too(CATALOG, GREAT, G.spot(O, 22))
     assert G.takes_too(CATALOG, GREAT, G.spot(O, 0)) == {G.spot(O, 1)}
 
@@ -255,12 +262,12 @@ def test_their_quick_slots_and_what_a_mod_left(folder, monkeypatch):  # noqa: F8
 def test_a_set_takes_the_place_of_the_last_one(folder):  # noqa: F811
     def build(*pieces: V.Piece) -> V.Build:
         return V.Build("mine", "Me", 2026, 12, "https://x", pieces, (O,))
-    doc = made(folder, [member(O, *AXE)], FULL, chest=STORE)
-    one = build(V.Piece(G.GREATAXE, GREAT), V.Piece(V.TWO_HANDS, HAMMER))
+    doc = made(folder, [member(O, *BOTH)], FULL, chest=STORE)
+    one = build(V.Piece(V.WEAPON, GREAT), V.Piece(V.TWO_HANDS, HAMMER))
     two = build(V.Piece(V.WEAPON, Y.SPIKED), V.Piece(V.SHIELD, Y.SWORD))
     seen = doc.look_at_build(one, O)
     assert [(o.piece.slot, o.state) for o in seen] == [
-        (G.spot(O, 13), V.NEW), (G.spot(O, 22), V.WORN)]
+        (G.spot(O, 0), V.WORN), (G.spot(O, 13), V.NEW)]
     assert not doc.changes()
     assert not doc.load_build(one, who=O)
     assert doc.wearing(G.spot(O, 13)).refine == 10
@@ -269,11 +276,181 @@ def test_a_set_takes_the_place_of_the_last_one(folder):  # noqa: F811
     assert doc.changes_now() == now         # looking changes nothing
     assert not doc.load_build(two, who=O)
     # what the first one brought is gone, what was worn is there
-    assert not doc.wearing(G.spot(O, 13)) and len(doc._added) == 1
+    assert not doc.wearing(G.spot(O, 13)) and len(doc._added) == 2
     assert not doc.worn_by(1)
     done = S.save(doc)[0]
     assert everything(doc).items() <= everything(done).items()
-    assert on(done, O) == [(0, Y.SPIKED), (1, Y.SWORD), (22, GREAT)]
+    assert on(done, O) == [(0, Y.SPIKED), (1, Y.SWORD)]
+
+
+def test_a_greataxe_takes_both_hands(folder):  # noqa: F811
+    doc = made(folder, [member(O, *AXE)], [MINE, Y.item(Y.SWORD, 21, 1, 1)])
+    was = everything(doc)
+    one, two = doc.wearing(G.spot(O, 0)).id, doc.wearing(G.spot(O, 1)).id
+    # it is in the bag, and only remembered besides
+    assert on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+    axe = next(it.id for it in doc.bag if it.key == GREAT)
+    sword = next(it.id for it in doc.bag if it.key == Y.SWORD)
+    doc.wear(axe, who=O)
+    assert on(doc, O) == [(0, GREAT)]
+    assert {one, two} <= {it.id for it in doc.bag}
+    # nothing goes in the other hand, only in place of the axe
+    assert doc.wear_slots(sword, O) == (G.spot(O, 0),)
+    with pytest.raises(S.SaveProblem, match="takes that slot too"):
+        doc.wear(sword, G.spot(O, 1))
+    done = S.save(doc)[0]
+    assert on(done, O) == [(0, GREAT)] and not done._last_held
+    assert everything(done) == was and done.bag_note == ""
+    # and back: one for each hand once it is off
+    done.take_off(done.wearing(G.spot(O, 0)).id)
+    for it in [it for it in done.bag if it.key == Y.SWORD][:2]:
+        done.wear(it.id, next(s for s in done.wear_slots(it.id, O)
+                              if not done.wearing(s)))
+    last = S.save(done)[0]
+    assert on(last, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+    assert everything(last) == was
+
+
+@pytest.mark.parametrize("back", ["axe", "one", "two"])
+def test_a_greataxe_is_undone(folder, back):  # noqa: F811
+    doc = made(folder, [member(O, *AXE)], [MINE])
+    one, two = doc.wearing(G.spot(O, 0)).id, doc.wearing(G.spot(O, 1)).id
+    axe = doc.bag[0].id
+    doc.wear(axe, who=O)
+    # whichever of the three changes is taken back, all are as they were
+    doc.undo({"axe": f"{axe}|{S.PUT_ON}", "one": f"{one}|{S.TAKEN_OFF}",
+              "two": f"{two}|{S.TAKEN_OFF}"}[back])
+    assert not doc.changes()
+    assert on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+
+
+TWO_SWORDS = [Y.item(Y.SWORD, 21, 1, 0), Y.item(Y.SWORD, 22, 1, 1)]
+
+
+@pytest.mark.parametrize("how", ["wear", "undo", "set"])
+def test_his_own_greataxe_goes_back_in_both_hands(folder, how):  # noqa: F811
+    doc = made(folder, [member(O, *BOTH)], TWO_SWORDS, chest=STORE)
+    axe = doc.wearing(G.spot(O, 0)).id
+    doc.take_off(axe)
+    doc.wear("bag/0", G.spot(O, 1))
+    if how == "undo":
+        doc.undo(f"{axe}|{S.TAKEN_OFF}")
+    elif how == "wear":
+        doc.wear(axe, who=O)
+    else:
+        doc.read_offers(S.WORN)
+        assert not doc.load_build(V.Build("x", "Me", 2026, 12, "https://x", (
+            V.Piece(V.WEAPON, GREAT),)), refine=False, who=O)
+    assert on(doc, O) == [(0, GREAT)] and not doc.changes()
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_what_took_the_place_of_his_greataxe_comes_off(folder, undo):  # noqa: F811
+    """The axe is back in both hands, so the other hand is emptied too."""
+    doc = made(folder, [member(O, *BOTH)], TWO_SWORDS)
+    doc.wear("bag/0", G.spot(O, 0))
+    doc.wear("bag/1", G.spot(O, 1))
+    # another weapon in its place leaves the other hand alone
+    doc.wear("bag/0", G.spot(O, 0))
+    assert on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+    if undo:
+        doc.undo(f"bag/0|{S.PUT_ON}")
+    else:
+        doc.take_off("bag/0")
+    assert on(doc, O) == [(0, GREAT)] and not doc.changes()
+
+
+@pytest.mark.parametrize("how", ["undo", "remove"])
+def test_a_new_weapon_in_place_of_his_greataxe_goes(folder, how):  # noqa: F811
+    doc = made(folder, [member(O, *BOTH)], TWO_SWORDS, chest=STORE)
+    doc.read_offers(S.WORN)
+    new = doc.add_worn(Y.SWORD, 3, G.spot(O, 0))
+    doc.wear("bag/1", G.spot(O, 1))
+    if how == "undo":
+        doc.undo(f"{new}|{S.ADDED}")
+    else:
+        doc.remove(new)
+    assert on(doc, O) == [(0, GREAT)] and not doc.changes()
+
+
+def test_a_weapon_goes_to_the_other_hand_or_to_somebody_else(folder):  # noqa: F811
+    doc = made(folder, [member(O, *BOTH), member(D, *HER)], TWO_SWORDS)
+    was = everything(doc)
+    doc.wear("bag/0", G.spot(O, 0))
+    doc.wear("bag/0", G.spot(O, 1))         # the axe stays off
+    assert on(doc, O) == [(1, Y.SWORD)]
+    assert GREAT in {it.key for it in doc.bag}
+    assert everything(S.save(doc)[0]) == was
+    doc = made(folder, [member(O, *BOTH), member(D, *HER)], TWO_SWORDS)
+    doc.wear("bag/0", G.spot(O, 0))
+    doc.wear("bag/1", G.spot(O, 1))
+    doc.wear("bag/0", G.spot(D, 0))         # and here it is back
+    assert on(doc, O) == [(0, GREAT)] and (0, Y.SWORD) in on(doc, D)
+    assert "bag/1" in {it.id for it in doc.bag}
+    assert everything(S.save(doc)[0]) == was
+
+
+def test_a_set_knows_what_stays_in_the_other_hand(folder):  # noqa: F811
+    doc = made(folder, [member(O, Y.item(Y.SWORD, 70, 1, 0), Y.item(
+        77000001, 71, 1, 1))], TWO_SWORDS, chest=STORE)
+    got, = doc.look_at_build(V.Build("x", "Me", 2026, 12, "https://x", (
+        V.Piece(V.WEAPON, GREAT),)), O)
+    assert got.state == V.NOT and "77000001" in got.why
+
+
+def test_a_set_with_what_came_back_by_itself(folder):  # noqa: F811
+    doc = made(folder, [member(O, *AXE)], [MINE], chest=STORE)
+    doc.wear(next(it.id for it in doc.bag if it.key == GREAT), who=O)
+    left = doc.load_build(V.Build("x", "Me", 2026, 12, "https://x", (
+        V.Piece(V.WEAPON, Y.SWORD), V.Piece(V.SHIELD, Y.SWORD))), who=O)
+    assert not left, left
+    assert on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+    assert len({it.refine for it in doc.worn_by(O)
+                if it.key == Y.SWORD}) == 1
+
+
+def test_a_greataxe_when_nothing_has_room(folder):  # noqa: F811
+    """Its own slot is free then, but the other sword needs one too."""
+    full = [MINE, *(Y.item(Y.SWORD, 100 + n, 1, n)
+                    for n in range(50) if n != 7)]
+    doc = made(folder, [member(O, *AXE)], full)
+    axe = next(it.id for it in doc.bag if it.key == GREAT)
+    if doc.bag_size != len(full):
+        doc.set_bag_size(max(doc.bag_setting().lo, len(full)))
+    full_up = doc.no_room() != ""
+    try:
+        doc.wear(axe, who=O)
+    except S.SaveProblem:
+        assert full_up and on(doc, O) == [(0, Y.SWORD), (1, Y.SWORD)]
+    else:
+        assert not full_up
+        assert everything(S.save(doc)[0]) == everything(doc)
+
+
+def test_what_is_remembered_goes_with_a_change(folder):  # noqa: F811
+    """It would be as the thing was before."""
+    doc = made(folder, [member(O, *AXE)], [MINE])
+    axe = doc.bag[0]
+    doc.set(axe.id, S.REFINE, 6)
+    done = S.save(doc)[0]
+    assert done.bag[0].refine == 6 and not done._last_held
+    assert [x.int("_enchantLevel") for b in done._body.blocks
+            for x in b.walk() if x.type.name == "ItemSaveData"
+            and x.int("_itemKey") == GREAT] == [6]
+    done.remove(done.bag[0].id)
+    assert GREAT not in everything(S.save(done)[0]).values()
+
+
+def test_a_weapon_of_the_story_is_refined(folder, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(CATALOG.records, GREAT, (
+        *CATALOG.records[GREAT][:2], CATALOG.records[GREAT][2] | {
+            "_itemPushInventoryContentsType": CATALOG.records[Y.QUEST][2][
+                "_itemPushInventoryContentsType"]}))
+    doc = made(folder, [member(O, *BOTH)])
+    axe = doc.wearing(G.spot(O, 0))
+    assert not axe.note and axe.settings[0].hi == 10
+    doc.set(axe.id, S.REFINE, 8)
+    assert S.save(doc)[0].wearing(G.spot(O, 0)).refine == 8
 
 
 def test_a_second_set_after_another_change(folder):  # noqa: F811
@@ -375,21 +552,39 @@ def test_alone_there_is_nothing_to_choose(page):
     assert page()._worn._people.isHidden()
 
 
-def test_his_greataxe_has_a_line_when_it_is_off(page):
-    p = page(member(O, *AXE))
+def test_his_greataxe_is_in_both_hands(page):
+    p = page(member(O, *BOTH))
     p._worn.people[O].click()
     spin()
-    axe = next(s for s in p._worn.ring.slots
-               if s.place.slot == G.spot(O, 22))
-    assert axe.listed and axe.item.key == GREAT
-    p._doc.take_off(axe.item.id)
-    p._after_edit()
-    p._fill_list()
+
+    def hand(n):
+        return next(s for s in p._worn.ring.slots
+                    if s.place.slot == G.spot(O, n))
+    axe = p._doc.wearing(G.spot(O, 0)).id
+    assert hand(1).item.id == axe and hand(1).other and not hand(0).other
+    assert "both hands" in hand(1).toolTip()
+    assert not any(s.listed for s in p._worn.ring.slots)
+    hand(1).click()                         # that is the axe, not a free slot
     spin()
-    axe = next(s for s in p._worn.ring.slots
-               if s.place.slot == G.spot(O, 22))
-    assert axe.listed and axe.item is None
+    assert p._card() == axe and p._for is None
+    assert hand(0).isChecked() and hand(1).isChecked()
     p.grab()                                # it can be drawn
+    p._doc.take_off(axe)
+    p._after_edit()
+    spin()
+    assert hand(0).item is None and hand(1).item is None
+    hand(1).click()
+    spin()
+    assert p._for == G.spot(O, 1)
+    p._discard.click()                      # and it isn't free any more
+    spin()
+    assert hand(1).other and p._for is None
+    got = []
+    for n in (0, 1):
+        hand(n).setFocus = lambda n=n: got.append(n)
+    hand(0).click()
+    p._worn.take_focus()
+    assert got and set(got) == {0}
 
 
 # ── real saves ─────────────────────────────────────────────────────────
@@ -407,7 +602,7 @@ def test_what_they_wear_is_known(cat, slot):  # noqa: F811
     for who in doc.wearers:
         for it in doc.worn_by(who):
             at = G.slot_of(it.worn_at)
-            assert at in (21, 24) or it.worn_at in G.fit(
+            assert at == 21 or it.worn_at in G.fit(
                 cat, it.key, who).slots, (who, at, it.key)
         assert who in doc._fists
     assert not doc._bare_hands()

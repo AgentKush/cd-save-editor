@@ -26,6 +26,7 @@ from cdse.engine import save_look as K
 from cdse.gui.look import parts
 from cdse.gui.page_texts import directed
 from cdse.gui.pages import slot_art as A
+from cdse.gui.pages.stats_view import PieceStats, Told
 from cdse.gui.pages.widgets import (
     HEAD_PIC,
     Pictures,
@@ -123,6 +124,8 @@ class ItemPanel(RecordEditor):
         self._name: _Name | None = None
         self._title: QWidget | None = None
         self._gaps: list = []       # above and below it
+        #: what the thing gives, None when nothing with a slot is shown
+        self.stats: PieceStats | None = None
         self._low: bool | None = None
         super().__init__(pictures, parent)
 
@@ -136,11 +139,12 @@ class ItemPanel(RecordEditor):
             self._picture.update()
 
     def show_hint(self, text: str) -> None:
-        self._picture = self._name = self._title = None
+        self._picture = self._name = self._title = self.stats = None
         super().show_hint(text)
 
     def show_record(self, m: D.RecordModel,
                     why: dict[tuple[str, str], str]) -> None:
+        self.stats = None
         super().show_record(m, why)
         if self._shown is not None:
             # what can be changed comes first: in a low window it would be
@@ -148,7 +152,14 @@ class ItemPanel(RecordEditor):
             col = self._page.layout()
             col.removeItem(self._notes)
             self._notes.setContentsMargins(0, 8, 0, 0)
+            self.stats = PieceStats()
+            col.insertWidget(col.count() - 1, self.stats)
             col.insertLayout(col.count() - 1, self._notes)
+
+    def tell(self, now: Told | None) -> None:
+        """What the thing that is shown gives, None for nothing."""
+        if self.stats is not None:
+            self.stats.tell(now)
 
     def resizeEvent(self, e: QResizeEvent) -> None:
         super().resizeEvent(e)

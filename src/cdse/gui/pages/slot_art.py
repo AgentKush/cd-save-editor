@@ -424,6 +424,21 @@ class SlotArt(QObject):
                         Qt.AlignmentFlag.AlignHCenter
                         | Qt.AlignmentFlag.AlignTop)
 
+    def other_hand(self, p: QPainter, r: QRectF, place: K.Place,
+                   shown: K.Shown, pictures: Pictures, item: int) -> None:
+        """The slot of the other hand, for what takes both: it again, but
+        fainter and without its numbers."""
+        self.ground(p, r, shown.colour, "round" if place.round else "square")
+        edge = 8 * r.width() / place.side if place.round else 1
+        inside = r.adjusted(edge, edge, -edge, -edge)
+        was = p.opacity()
+        p.setOpacity(was * .55)
+        if (pic := pictures.get(item)) is not None:
+            self.picture(p, pic, inside)
+        else:
+            self.stand_in(p, place.sprite or shown.stand_in, inside)
+        p.setOpacity(was)
+
     def _sockets(self, p: QPainter, r: QRectF, k: float,
                  held: tuple[int, ...], pictures: Pictures) -> None:
         """What is in the sockets: small round pictures near the bottom."""

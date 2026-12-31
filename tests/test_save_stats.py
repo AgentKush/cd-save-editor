@@ -9,10 +9,12 @@ from typing import ClassVar
 import pytest
 from PySide6.QtWidgets import QLabel
 
+from cdse.engine import game_data as D
 from cdse.engine import save_builds as V
 from cdse.engine import save_editor as S
 from cdse.engine import save_stats as Z
 from cdse.gui.pages.build_dialog import _TEXTS, BuildDialog
+from cdse.gui.pages.stats_view import PieceStats, told
 from tests import save_editor_synthetic as Y
 from tests.test_save_editor_bag_look import (  # noqa: F401 - fixtures
     _qapp,
@@ -121,6 +123,17 @@ def test_a_gear_without_a_sentence_is_named():
     assert Z.sheet(book, [Z.Piece(HAT, 0, 3, (99,))]).effects == ("thing 99",)
 
 
+def test_what_one_thing_gives():
+    got = Z.own(FakeBook(), HAT)
+    assert of(got.stats) == {
+        Z.DEFENSE: 8, Z.SPEED: 14, Z.RESISTANCES[FIRE]: 9}
+    # nothing that is zero, and the level it has counts
+    assert of(Z.own(FakeBook(), RING, 4).stats) == {
+        Z.ATTACK: 7, Z.CRITICAL: 1}
+    assert Z.own(FakeBook(), RING).effects == (f"effect {FOOD} 2",)
+    assert Z.own(FakeBook(), 99) == Z.Own()
+
+
 # -- the page -----------------------------------------------------------
 
 @pytest.fixture
@@ -158,6 +171,51 @@ def test_the_stats_follow_the_changes(page, book):  # noqa: F811
     # and back to the slots
     p._worn.gear_tab.click()
     assert not p._worn.on_stats and not p._worn._area.isHidden()
+
+
+def test_what_is_chosen_says_what_it_gives(page, book):  # noqa: F811
+    p = page()
+    p._go_to("worn/0")
+    spin()
+    stats = p._editor.stats
+    attack = f"stat {Z.ATTACK}: "
+    now = p._doc.item("worn/0").refine
+    assert not stats.isHidden()
+    assert stats.lines[0] == f"{attack}{30 + now}"
+    # it follows a change, and says by how much
+    p._on_step(D.ITEM_CARD, S.REFINE, 1)
+    assert p._editor.stats is stats
+    assert stats.lines[0] == f"{attack}{31 + now} (+1)"
+    p._doc.discard()
+    p._after_edit()
+    assert stats.lines[0] == f"{attack}{30 + now}"
+    # what is in the bag too, and nothing for what gives nothing
+    ring = next(it for it in p._doc.bag if it.key == Y.SWORD)
+    p._go_to(ring.id)
+    spin()
+    assert p._editor.stats.lines[0].startswith(attack)
+    p._go_to(next(it.id for it in p._doc.bag if it.key == Y.OATS))
+    spin()
+    assert p._editor.stats.isHidden() and not p._editor.stats.lines
+
+
+def test_what_is_in_the_sockets_is_told_too():
+    it = S.SavedItem("worn/0", RING, "Ring", 1, 2, sockets=(GEM, 0, 99))
+    mine, was, held = told(FakeBook(), it)
+    assert mine == was and [name for name, _own in held] == [
+        f"thing {GEM}", "thing 99"]
+    w = PieceStats()
+    w.tell((mine, was, held))
+    assert w.lines == [
+        f"stat {Z.ATTACK}: 5", f"stat {Z.CRITICAL}: Lv 1 (+1%)",
+        f"effect {FOOD} 2", f"thing {GEM}", f"stat {Z.ATTACK}: 1",
+        f"effect {FOOD} 3", "thing 99"]
+    # what a lower refine level takes away is said too
+    lost = Z.Stat(Z.CRITICAL, "Critical", 5, 2, 15)
+    w.tell((Z.Own(), Z.Own((lost,), ("Warm",)), ()))
+    assert w.lines == ["Critical: 0 (\u22122)", "\u2212 Warm"]
+    assert told(None, it) is None
+    assert told(FakeBook(), S.SavedItem("bag/0", 99, "Oats", 1, 0)) is None
 
 
 def test_a_game_without_stats_says_so(page, monkeypatch):  # noqa: F811
@@ -222,6 +280,10 @@ def test_as_players_publish_them(cat):  # noqa: F811
 
 def test_every_thing_worn_can_be_read(cat):  # noqa: F811
     book = Z.load(cat)
+    # his greataxe of the story, and one that everybody can have
+    for key, attack, critical in ((250995, 43, 1), (250021, 40, 3)):
+        assert of(Z.own(book, key, 10).stats) == {
+            Z.ATTACK: attack, Z.CRITICAL: critical}
     for b in V.BUILDS:
         got = Z.sheet(book, [Z.Piece(p.key, 10, p.slot, p.gear)
                              for p in b.pieces])

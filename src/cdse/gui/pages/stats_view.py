@@ -1,9 +1,12 @@
-"""What the worn gear gives in numbers: the "Stats" of the worn part.
+"""What the worn gear gives in numbers: the "Stats" of the worn part, and
+under the details of one thing what that gives by itself.
 
-It follows every change. What differs from the opened save is shown beside
+They follow every change. What differs from the opened save is shown beside
 the new number.
 """
 from __future__ import annotations
+
+from dataclasses import replace
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
@@ -19,11 +22,16 @@ from qfluentwidgets import SmoothScrollArea
 from cdse.engine import save_gear as G
 from cdse.engine import save_stats as Z
 from cdse.engine.game_data import Catalog
-from cdse.engine.save_editor import OpenSave
+from cdse.engine.save_editor import REFINE, OpenSave, SavedItem
+from cdse.gui.look import parts
 from cdse.gui.pages.widgets import colours, label
 from cdse.i18n import is_rtl, tr
 
-__all__ = ["StatsView", "pieces"]
+__all__ = ["PieceStats", "StatsView", "Told", "pieces", "told"]
+
+#: what one thing gives, what it gave when the save was opened, and the same
+#: of what is in its sockets with their names
+Told = tuple[Z.Own, Z.Own, tuple[tuple[str, Z.Own], ...]]
 
 
 def pieces(doc: OpenSave, who: int = G.KLIFF, was: bool = False
@@ -32,6 +40,20 @@ def pieces(doc: OpenSave, who: int = G.KLIFF, was: bool = False
     ``was``."""
     return [Z.Piece(it.key, it.refine, G.slot_of(it.worn_at),
                     tuple(it.sockets)) for it in doc.worn_by(who, was)]
+
+
+def told(book: Z.Book | None, it: SavedItem) -> Told | None:
+    """What :class:`PieceStats` shows of something, None when it gives
+    nothing."""
+    if book is None:
+        return None
+    was = next((s.original for s in it.settings
+                if s.name == REFINE and s.original is not None), it.refine)
+    now = Z.own(book, it.key, it.refine)
+    then = Z.own(book, it.key, was)
+    held = tuple((book.title(k), Z.own(book, k)) for k in it.sockets if k)
+    return (now, then, held) if held or Z.Own() != now or now != then \
+        else None
 
 
 def _said(s: Z.Stat) -> str:
@@ -102,6 +124,64 @@ class _Row(QWidget):
         if s.level is not None:
             col.addWidget(_Steps(s))
         self.setAccessibleName(said_all)
+
+
+class PieceStats(QWidget):
+    """What one thing gives, for the details of it."""
+
+    #: wider, and the numbers are too far from their names
+    WIDEST = 420
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._col = QVBoxLayout(self)
+        self._col.setContentsMargins(0, 18, 0, 6)
+        self._col.setSpacing(4)
+        self.setMaximumWidth(self.WIDEST)
+        self._now: Told | None = None
+        #: each line in words
+        self.lines: list[str] = []
+        self.hide()
+
+    def tell(self, now: Told | None) -> None:
+        if now == self._now:
+            return
+        self._now, self.lines = now, []
+        while (it := self._col.takeAt(0)) is not None:
+            if (w := it.widget()) is not None:
+                w.hide()
+                w.deleteLater()
+        self.setVisible(now is not None)
+        if now is None:
+            return
+        mine, was, held = now
+        title = label(tr("save.page.stats_tab"), "label", 14, bold=True)
+        parts.headline(title)
+        self._col.addWidget(title)
+        self._own(mine, was)
+        for name, gear in held:
+            self._col.addSpacing(6)
+            self._line(name, "text", bold=True)
+            self._own(gear, gear)
+
+    def _line(self, text: str, kind: str, *, bold: bool = False) -> None:
+        self._col.addWidget(label(text, kind, 13, bold=bold, wrap=True))
+        self.lines.append(text)
+
+    def _own(self, mine: Z.Own, was: Z.Own) -> None:
+        of = {s.key: s for s in was.stats}
+        lost = of.keys() - {s.key for s in mine.stats}
+        for s in (*mine.stats, *(
+                replace(s, value=0, level=None if s.level is None else 0)
+                for s in was.stats if s.key in lost)):
+            row = _Row(s, of.get(s.key), mine != was)
+            self._col.addWidget(row)
+            self.lines.append(row.accessibleName())
+        for text in mine.effects:
+            self._line(text, "label" if text in was.effects else "good")
+        for text in was.effects:
+            if text not in mine.effects:
+                self._line(f"\u2212 {text}", "bad")
 
 
 class StatsView(SmoothScrollArea):

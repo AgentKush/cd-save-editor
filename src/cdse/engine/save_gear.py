@@ -27,7 +27,7 @@ from cdse.i18n import tr
 logger = logging.getLogger(__name__)
 
 __all__ = ["DAMIANE", "FISTS", "KLIFF", "NAMES", "OONGKA", "PIECE", "QUICK",
-           "Fit", "copied", "empty_quick_slots", "fit", "goes_in",
+           "REMEMBERS", "Fit", "copied", "empty_quick_slots", "fit", "goes_in",
            "new_piece", "slot_of", "spot", "takes_too", "who_of"]
 
 #: the CharacterKeys of those who are played, and what they are called
@@ -35,17 +35,12 @@ KLIFF, DAMIANE, OONGKA = 1, 4, 6
 NAMES = {KLIFF: "Kliff", DAMIANE: "Damiane", OONGKA: "Oongka"}
 #: the tribes that their gear is made for
 _TRIBES = {KLIFF: 4234598676, DAMIANE: 650024735, OONGKA: 2278589063}
-#: the slot that Oongka has his greataxe in
-GREATAXE = 22
-#: Slots that no save has shown anything in: the second ones for a weapon and
-#: a shield or a gun, and one that the game fills by itself. Nothing is put
-#: there.
-_UNSEEN = {KLIFF: frozenset((21, 22, 23)),
-           DAMIANE: frozenset((21, 22, 23, 24)),
-           OONGKA: frozenset((21, 23, 24))}
-#: What lies in the second ones takes no other slot: the game has it there
-#: beside the first ones.
-_SECOND = frozenset((22, 23, 24))
+#: In these the game remembers what was last in the hands before what is in
+#: them now: a copy of something that is in the bag, with its number. It isn't
+#: worn, and takes no other slot.
+REMEMBERS = frozenset((22, 23, 24))
+#: Nothing is put in those, or in one that the game fills by itself.
+_NOT_OURS = REMEMBERS | {21}
 _WEAPON, _SHIELD = 0, 1
 _APART = 100
 _FIELDS = ("_equipTypeInfo", "_prefabDataList", "_occupiedEquipSlotDataList")
@@ -107,7 +102,7 @@ def _slots(catalog: Catalog, who: int) -> dict[int, tuple[int, ...]]:
             for row in rows["_list"] if rows else ():
                 slot = row["m0"]["m2"]
                 for kind in row["m0"]["m0"]:
-                    if slot not in _UNSEEN[who]:
+                    if slot not in _NOT_OURS:
                         out.setdefault(kind, []).append(slot)
         except (LookupError, TypeError) as e:
             logger.info("save editor: the slots of gear not read: %s", e)
@@ -146,11 +141,20 @@ def fit(catalog: Catalog, key: int, who: int = KLIFF) -> Fit:
     made_for = [p["m4"] for p in r["_prefabDataList"] if p.get("m4")]
     if made_for and not any(_TRIBES[who] in tribes for tribes in made_for):
         return Fit(why=tr("save.save.wear_not_his", who=NAMES[who]))
-    if r["_occupiedEquipSlotDataList"].get("flag"):
-        slots = tuple(s for s in slots if s in _SECOND)
-        if not slots:
+    if too := _takes(r):
+        # only Oongka's greataxes have been seen: one is in his right hand,
+        # with nothing in the other
+        if who != OONGKA or too != {_SHIELD} or _WEAPON not in slots:
             return Fit(why=tr("save.save.wear_two_slots"))
+        slots = (_WEAPON,)
     return Fit(tuple(spot(who, s) for s in slots))
+
+
+def _takes(r: dict) -> set[int]:
+    """The slots that something takes besides the one it is worn in."""
+    more = r["_occupiedEquipSlotDataList"]
+    return {s for row in more["value"] for s in row["m1"]} \
+        if more.get("flag") else set()
 
 
 def goes_in(catalog: Catalog | None, key: int, at: int) -> bool:
@@ -161,12 +165,9 @@ def goes_in(catalog: Catalog | None, key: int, at: int) -> bool:
 def takes_too(catalog: Catalog | None, key: int, at: int) -> frozenset[int]:
     """The spots that an item worn ``at`` one takes besides that."""
     r = _read(catalog, key) if catalog is not None \
-        and slot_of(at) not in _SECOND else None
-    if r is None or not r["_occupiedEquipSlotDataList"].get("flag"):
-        return frozenset()
-    return frozenset(
-        spot(who_of(at), s) for row in
-        r["_occupiedEquipSlotDataList"]["value"] for s in row["m1"])
+        and slot_of(at) not in REMEMBERS else None
+    return frozenset() if r is None else frozenset(
+        spot(who_of(at), s) for s in _takes(r))
 
 
 # ── the save ───────────────────────────────────────────────────────────

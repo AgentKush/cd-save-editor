@@ -124,7 +124,7 @@ def test_a_dlc_that_cannot_be_read_takes_only_its_own_away():
     (Y.QUEST, "quest"), (Y.RIDDLE, "quest"),
     (Y.ARTIFACT, "for good"), (9, "for good"), (Y.VITALITY, "for good"),
     (Y.PAPER, "keys"), (Y.NAMELESS, "no name"), (Y.FLY, "creature"),
-    (Y.STRANGE, "special mount"), (Y.HONOR, "contribution"),
+    (Y.STRANGE, "special mount"),
     (Y.SPOON, "no shop"), (Y.GIFT, "no shop"),
     (Y.FISH, "creature"), (Y.CHEST, "for certain"),
     (Y.FULL, "for certain"), (Y.ODD, "for certain"),

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from cdse.engine import item_origins as O
 from cdse.engine import save_editor as S
 from cdse.engine import save_file as F
 from cdse.engine import save_gear as G
@@ -519,7 +520,8 @@ def test_the_stack_of_arrows_and_the_storage_do_not_come_back(folder):
 def story(monkeypatch):
     """Gear of the story, which the game keeps among the key items."""
     monkeypatch.setitem(Y.FakeCatalog.records, STORY, Y._record(
-        "Sword of the Wolf", stack=1, bag=5, gear=Y.BLADE, tribes=(Y.HIS,)))
+        "Sword of the Wolf", stack=1, bag=5, gear=Y.BLADE, tribes=(Y.HIS,),
+        levels=11, group=5))
     monkeypatch.setitem(Y.FakeCatalog.records, GIFT, Y._record(
         "Balgran Shield", stack=1, bag=4, gear=Y.GUARD))
     monkeypatch.setitem(Y.FakeCatalog.records, MITT, Y._record(
@@ -560,6 +562,84 @@ def test_story_gear_goes_to_the_key_items_and_back(folder, story):
     assert [it.key for it in again.special] == [GIFT]
 
 
+def test_story_gear_is_added(folder, story, monkeypatch):
+    monkeypatch.setattr(O, "read", lambda *_a: O.Origins())
+    offer = I.offers(story).items[STORY]
+    assert offer.place == I.QUEST_BAG and "story" in offer.origin
+    assert GIFT not in I.offers(story).items    # came with an edition
+    doc = made(folder, BAG, [worn(Y.SWORD, 11, 0)], chest=[], key=[
+        Y.item(Y.QUEST, 31, 1, 0), Y.item(Y.QUEST, 32, 1, 2)], catalog=story)
+    assert doc.read_offers()[STORY] == ""
+    with pytest.raises(S.SaveProblem):      # the game keeps it elsewhere
+        doc.add(STORY, place=S.STORAGE)
+    bag = doc.bag
+    one = doc.add(STORY, 4)
+    two = doc.add_worn(STORY, 6, 0)
+    assert doc.bag[-1].id == "worn/0" and len(doc.bag) == len(bag) + 1
+    assert [(it.key, doc.slot_of(it.id)) for it in doc.key_items] == [
+        (Y.QUEST, 0), (STORY, 1), (Y.QUEST, 2)]
+    assert "storage" in doc.why_not_move(one).lower()
+    assert "take it back" not in doc.why_not_move(one).lower()
+    assert doc.item(one).only_shown and not doc.item(two).only_shown
+    doc.take_off(two)                       # and it goes there from there
+    assert doc.slot_of(two) == 3 and len(doc.key_items) == 4
+    doc.wear(one)
+    done = S.save(doc)[0]
+    assert [(it.key, it.refine) for it in done.worn] == [(STORY, 4)]
+    assert [(it.key, it.refine) for it in done.key_items] == [
+        (Y.QUEST, 0), (Y.QUEST, 0), (STORY, 6)]
+    doc = S.open_save(done.slot, story)
+    card = doc.add(STORY)
+    doc.undo(f"{card}|{S.ADDED}")
+    assert not doc.changes() and len(doc.key_items) == 3
+
+
+def test_new_story_gear_and_the_quests(folder, story, monkeypatch):
+    """The Journal counts the key items, so one at a time. What is put on at
+    once never gets there."""
+    monkeypatch.setattr(O, "read", lambda *_a: O.Origins())
+    doc = made(folder, BAG, [worn(Y.SWORD, 11, 0)], chest=[], key=[
+        Y.item(Y.QUEST, 31, 1, 0)], catalog=story)
+    quest = f"{N.OPEN}5", N.ON
+    card = doc.add(STORY)
+    doc._edits[quest] = 1                   # after it
+    with pytest.raises(S.SaveProblem, match=r"Sword of the Wolf.*added"):
+        S.save(doc)
+    assert not doc.why_not_wear(card)
+    doc.discard()
+    doc._edits[quest] = 1                   # and before it
+    assert "Sword of the Wolf" in doc.read_offers()[STORY]
+    with pytest.raises(S.SaveProblem, match="Sword of the Wolf"):
+        doc.add(STORY)
+    assert doc.read_offers(S.WORN)[STORY] == ""
+    card = doc.add_worn(STORY, 6, 0)
+    assert doc.item(card).worn
+    assert not doc._why_with_quests(card)
+    doc.take_off(card)
+    assert doc._why_with_quests(card)
+
+
+def test_nothing_is_left_of_what_went_wrong(folder, story, monkeypatch):
+    monkeypatch.setattr(O, "read", lambda *_a: O.Origins())
+    doc = made(folder, BAG, [worn(Y.SWORD, 11, 0)], chest=[], key=[],
+               catalog=story)
+
+    def broken(*_a, **_k):
+        raise AttributeError
+    monkeypatch.setattr(doc, "why_not_wear", broken)
+    with pytest.raises(AttributeError):
+        doc.add_worn(STORY, 6, 0)
+    assert not doc.changes() and not doc._added
+
+
+def test_what_contribution_gives_is_added(folder, monkeypatch):
+    monkeypatch.setattr(O, "read", lambda *_a: O.Origins())
+    doc = made(folder, [], catalog=Y.FakeCatalog())
+    assert "contribution" in doc.plan(Y.HONOR).note
+    doc.add(Y.HONOR)
+    assert [it.key for it in S.save(doc)[0].bag] == [Y.HONOR]
+
+
 def test_story_gear_does_not_move_with_the_quests(folder, story):
     doc = made(folder, BAG, [worn(STORY, 11, 0)], key=[
         Y.item(Y.QUEST, 31, 1, 0)], goods=[Y.item(GIFT, 33)], catalog=story)
@@ -585,32 +665,33 @@ def test_what_is_asked_first(folder, story):
 
 
 def test_two_pieces_never_share_a_slot(folder):
+    """What comes back takes the other hand too: what was put on there goes
+    back to the bag."""
     def doc():
         return made(folder, BAG, [worn(Y.DAGGER, 11, 0)])
-    d = doc()
-    d.take_off("worn/0")
-    d.wear("bag/4")
-    for back in (lambda: d.undo(f"worn/0|{S.TAKEN_OFF}"),
-                 lambda: d.wear("worn/0")):
-        was = d.changes_now()
-        with pytest.raises(S.SaveProblem, match="Worn Dagger"):
-            back()
-        assert d.changes_now() == was
+    for back in (lambda d: d.undo(f"worn/0|{S.TAKEN_OFF}"),
+                 lambda d: d.wear("worn/0")):
+        d = doc()
+        d.take_off("worn/0")
+        d.wear("bag/4")
+        back(d)
+        assert not d.changes() and [it.id for it in d.worn] == ["worn/0"]
     d = doc()
     d.remove("worn/0")
     d.wear("bag/4")
-    with pytest.raises(S.SaveProblem, match="Worn Dagger"):
-        d.undo(f"worn/0|{S.REMOVED}")
-    d = doc()
-    d.wear("bag/0")
-    d.wear("bag/4")
-    for back in (lambda: d.undo(f"bag/0|{S.PUT_ON}"),
-                 lambda: d.take_off("bag/0"), lambda: d.remove("bag/0")):
-        with pytest.raises(S.SaveProblem, match="Worn Dagger"):
-            back()
-    d.undo(f"bag/4|{S.PUT_ON}")
-    d.undo(f"bag/0|{S.PUT_ON}")
-    assert not d.changes()
+    d.undo(f"worn/0|{S.REMOVED}")
+    assert not d.changes() and [it.id for it in d.worn] == ["worn/0"]
+    for back in (lambda d: d.undo(f"bag/0|{S.PUT_ON}"),
+                 lambda d: d.take_off("bag/0"),
+                 lambda d: d.remove("bag/0")):
+        d = doc()
+        d.wear("bag/0")
+        d.wear("bag/4")
+        assert len(d.worn) == 2
+        back(d)
+        assert [it.id for it in d.worn] == ["worn/0"]
+        assert "bag/4" in {it.id for it in d.bag}
+        assert not d._on and not d._off
 
 
 def test_a_stack_does_not_come_back_beside_another(folder):
@@ -795,7 +876,7 @@ def test_every_slot_of_a_real_save(cat, slot):  # noqa: F811
     assert doc.leftovers == ()
     for it in doc.worn:                     # what is worn fits where it is
         got = G.fit(cat, it.key, G.who_of(it.worn_at))
-        assert G.slot_of(it.worn_at) in (21, 22, 24) or it.worn_at in got.slots or got.why, it.title
+        assert G.slot_of(it.worn_at) == 21 or it.worn_at in got.slots or got.why, it.title
     can = [[it for it in part if doc.wear_slots(it.id)]
            for part in (doc.storage, doc.bag, doc.key_items, doc.special)]
     for it in (it for part in can for it in part[:4]):

@@ -502,7 +502,8 @@ class FakeCatalog:
         if stem == "gameplayvariableinfo":
             return {LEVEL_0 + i: f"BaseCamp_Lv{i}" for i in range(6)}
         return {1: "ItemGroup_Main", 2: "ItemGroup_ETC_Quest_Equip",
-                3: "ItemGroup_Equip_contributionitem", 4: "ItemGroup_money"}
+                3: "ItemGroup_Equip_contributionitem", 4: "ItemGroup_money",
+                5: "ItemGroup_Category_Equipment"}
 
     def other_fields(self, stem, key, names):
         if stem == "equipslotinfo":

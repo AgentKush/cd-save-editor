@@ -122,10 +122,10 @@ def needs_dlc(catalog: Catalog | None, key: int) -> bool:
     return key in _DLC_GIVES or comes_with_dlc(catalog, key)
 
 
-def rule(catalog: Catalog | None, key: int, dlc: DlcAccess | None = None
-         ) -> Rule:
-    """What may be changed on an item that is in the bag. ``dlc`` says
-    whether that goes for the DLC's items too."""
+def rule(catalog: Catalog | None, key: int, dlc: DlcAccess | None = None,
+         worn: bool = False) -> Rule:
+    """What may be changed on an item that is in the bag, or ``worn``.
+    ``dlc`` says whether that goes for the DLC's items too."""
     if catalog is None:
         return Rule(note=tr("save.save.item_no_game_folder"))
     if needs_dlc(catalog, key) and (dlc is None or not dlc.open):
@@ -139,7 +139,9 @@ def rule(catalog: Catalog | None, key: int, dlc: DlcAccess | None = None
     entry = catalog.entry(ITEMS, key)
     if r is None or entry is None:
         return Rule(note=tr("save.save.item_not_in_game"))
-    if _home(r) != BAG or r["_isPreorderItem"] \
+    # the game refines the weapons of the story too
+    if _home(r) not in (BAG, *([QUEST_BAG] if worn else ())) \
+            or r["_isPreorderItem"] \
             or r["_moneyTypeDefine"].get("flag"):
         return Rule(note=tr("save.save.item_special"))
     if key in LEFT_ALONE or r["_categoryInfo"] == FOR_GOOD \
@@ -238,6 +240,8 @@ class Offer:
     #: what to know before adding it, and that in a few words
     warning: str = ""
     careful: str = ""
+    #: the inventory that a new one goes in, when it isn't put on
+    place: int = BAG
 
 
 @dataclass(frozen=True)
@@ -299,7 +303,7 @@ def _in_words(found: Offers) -> Offers:
     return replace(found, items={
         k: replace(o, origin=tr(o.origin, dlc=dlc_name(DLC_1))
                    if o.origin == _FROM_DLC else o.origin and tr(o.origin),
-                   warning=o.warning and tr(o.warning),
+                   warning=" ".join(map(tr, o.warning.split())),
                    careful=o.careful and tr(o.careful))
         if o.origin or o.warning else o for k, o in found.items.items()},
         whys={k: tr(why) for k, why in found.whys.items()})
@@ -341,9 +345,12 @@ def _find_offers(catalog: Catalog) -> Offers:
             else:
                 more[k] = names
     items, whys, rest = {}, {}, []
+    #: item -> how the game gives it to every player sooner or later
+    given: dict[int, str] = {}
     for e in entries:
         got = _offer(catalog, e.key, e.internal, dlc_groups if e.dlc
-                     else groups, sources.get(e.key, set()), e.dlc)
+                     else groups, sources.get(e.key, set()), e.dlc,
+                     given)
         if got is None:
             rest.append(e)
         elif isinstance(got, Offer):
@@ -360,7 +367,8 @@ def _find_offers(catalog: Catalog) -> Offers:
             items[k] = replace(o, warning=_BROKEN, careful=_NO_WEARING)
     for e in rest:
         got = _rare(catalog, e.key, looks[e.key], sources.get(e.key, set()),
-                    e.dlc, origins, broken, _common(more.get(e.key, ())))
+                    e.dlc, origins, broken, _common(more.get(e.key, ())),
+                    given.get(e.key, ""))
         if isinstance(got, Offer):
             items[e.key] = got
         else:
@@ -369,10 +377,11 @@ def _find_offers(catalog: Catalog) -> Offers:
 
 
 def _offer(catalog: Catalog, key: int, internal: str,
-           groups: dict[int, str], sources: set[str], dlc: bool = False
-           ) -> Offer | str | None:
+           groups: dict[int, str], sources: set[str], dlc: bool,
+           given: dict[int, str]) -> Offer | str | None:
     """How ``key`` is added, or (as the key of a text) why it isn't. None
-    when no shop and no list of loot has it: then :func:`_rare` says."""
+    when no shop and no list of loot has it, or when it is a reward, which
+    this puts in ``given``: then :func:`_rare` says."""
     try:
         r = _fields(catalog, key, _ADD_FIELDS, dlc)
     except MakerError as e:
@@ -387,7 +396,14 @@ def _offer(catalog: Catalog, key: int, internal: str,
     if r["_moneyTypeDefine"].get("flag") or category in _MONEY_LIKE \
             or not _MONEY_GROUPS.isdisjoint(mine):
         return "save.save.add_money"
-    if _home(r) != BAG or any(g is None or "Quest" in g for g in mine):
+    if any("contributionitem" in g.lower() for g in mine if g) \
+            or category == _PIKES:
+        given[key] = _CONTRIBUTION
+    elif _GEAR in mine and (_home(r) == QUEST_BAG or any(
+            g and "Quest" in g for g in mine)):
+        given[key] = _STORY
+    if None in mine or _home(r) not in (BAG, QUEST_BAG) or key not in given \
+            and (_home(r) != BAG or any("Quest" in g for g in mine)):
         return "save.save.add_quest_item"
     if key in LEFT_ALONE or category in (FOR_GOOD, SPACE) \
             or "Expansion" in internal:
@@ -402,16 +418,13 @@ def _offer(catalog: Catalog, key: int, internal: str,
     if kind in SPECIAL_TYPES or "ATAG" in internal \
             or SPECIAL_MOUNT in mine:
         return "save.save.add_special_mount"
-    if category == _PIKES or any("contributionitem" in g.lower()
-                                 for g in mine):
-        return "save.save.add_contribution"
     if r["_isHousingOnly"]:
         return _FOR_HOUSE
     if category == _EVENT and not pill:
         return "save.save.add_event"
     if r["_useImmediately"] and (category != AMMO or kind == _BUNDLE):
         return "save.save.add_opens_at_once"
-    if not _common(sources):
+    if key in given or not _common(sources):
         return None
     return _fresh(catalog, key, dlc) or _UNSURE
 
@@ -435,6 +448,10 @@ _ORIGINS = {
     O.STAND: "save.save.origin_stand",
     O.CRAFT: "save.save.origin_crafted"}
 _FROM_DLC = "save.save.origin_dlc"
+_CONTRIBUTION = "save.save.origin_contribution"
+_STORY = "save.save.origin_story"
+#: the group of all that can be worn
+_GEAR = "ItemGroup_Category_Equipment"
 _WARNINGS = {
     O.CHEST: "save.save.careful_chest",
     O.WORN: "save.save.careful_worn",
@@ -488,24 +505,24 @@ def _text(catalog: Catalog, r: dict[str, Any]) -> str:
 
 def _rare(catalog: Catalog, key: int, r: dict[str, Any] | None,
           sources: set[str], dlc: bool, origins: O.Origins | None,
-          broken: set[str], in_dlc: bool) -> Offer | str:
+          broken: set[str], in_dlc: bool, given: str) -> Offer | str:
     """:func:`_offer` for what no shop sells and no list of loot has. ``r``
     is how it looks, ``broken`` the texts of broken pieces, and ``in_dlc``
-    says whether the DLC's shops or loot have this item of the base game."""
+    says whether the DLC's shops or loot have this item of the base game.
+    ``given`` is how every player gets it, if they do: that it is given
+    again is no reason not to add it."""
     if r is None or origins is None or dlc and not origins.dlc:
         return "save.save.add_origin_not_read"
     note = r["_itemMemo"].decode("utf-8", "replace")
     if key in origins.bought or _PROMOTED.search(note) \
             or any(_STORE_LISTS.search(s) for s in sources):
         return "save.save.add_purchase"
-    if key in origins.awaited:
-        return "save.save.add_quest_waits"
     if _NOT_GIVEN.search(note):
         return "save.save.add_not_for_players"
     if _FOR_QUEST.search(note):
         return "save.save.add_noted_quest_item"
     way = origins.way(key)
-    said, locked = _ORIGINS.get(way, ""), dlc
+    said, locked = given or _ORIGINS.get(way, ""), dlc
     if not said and (in_dlc or key in _DLC_GIVES):
         said, locked = _FROM_DLC, True
     text = _text(catalog, r)
@@ -525,12 +542,19 @@ def _rare(catalog: Catalog, key: int, r: dict[str, Any] | None,
             return "save.save.add_nothing_gives"
     got = _fresh(catalog, key, dlc)
     if got is None:
-        return _UNSURE
-    if said:
-        got = replace(got, origin=said, dlc=locked)
-        return replace(got, warning=_BROKEN, careful=_NO_WEARING) \
-            if text in broken else got
-    return replace(got, warning=_WARNINGS[way], careful=_NOBODY_KNOWS)
+        return "save.save.add_quest_item" if given == _STORY else _UNSURE
+    if given == _STORY:
+        got = replace(got, place=_home(_fields(
+            catalog, key, ("_itemPushInventoryContentsType",), dlc)))
+    quest = "save.save.careful_quest_waits" if key in origins.awaited else ""
+    if not said:
+        return replace(got, warning=f"{_WARNINGS[way]} {quest}".strip(),
+                       careful=_NOBODY_KNOWS)
+    got = replace(got, origin=said, dlc=locked)
+    if text in broken:
+        return replace(got, warning=_BROKEN, careful=_NO_WEARING)
+    return replace(got, warning=quest, careful=(
+        "save.save.careful_quest_short")) if quest else got
 
 
 def _finished(r: dict[str, Any]) -> bool:

@@ -55,8 +55,10 @@ class _Slot(QAbstractButton):
 
     def __init__(self, view: _Ring, place: K.Place, name: str,
                  item: SavedItem | None, shown: K.Shown | None,
-                 listed: bool = False):
+                 listed: bool = False, other: bool = False):
         super().__init__(view)
+        #: this only is the other hand that the item needs
+        self.other = other
         self._view, self.place, self.listed = view, place, listed
         self.item, self.shown, self.name = item, shown, name
         self.found = True
@@ -65,7 +67,8 @@ class _Slot(QAbstractButton):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         said = tr("save.page.slot_empty", slot=name) if item is None else \
-            tr("save.page.slot_holds", slot=name, item=item.title)
+            tr("save.page.slot_other_hand" if other
+               else "save.page.slot_holds", slot=name, item=item.title)
         if item is not None and item.refine:
             said = "\n".join((said, tr("save.page.line_refine",
                                        level=item.refine)))
@@ -130,8 +133,12 @@ class _Slot(QAbstractButton):
                         text, Qt.TextElideMode.ElideRight,
                         self.width() - round(side) - 14))
         v = self._view
-        v.art.worn(p, r, self.place, self.shown, v.pictures,
-                   self.item.key if self.item is not None else None)
+        if self.other:
+            v.art.other_hand(p, r, self.place, self.shown, v.pictures,
+                             self.item.key)
+        else:
+            v.art.worn(p, r, self.place, self.shown, v.pictures,
+                       self.item.key if self.item is not None else None)
         round_ = self.place.round and not self.listed
         if self.isChecked():
             A.frame(p, r, round_)
@@ -195,7 +202,8 @@ class _Ring(QWidget):
     def check(self, one: _Slot | None) -> None:
         self._one.setExclusive(False)
         for s in self.slots:
-            s.setChecked(s is one)
+            s.setChecked(s is one or one is not None and s.item is not None
+                         and s.item is one.item)
         self._one.setExclusive(True)
         if one is not None:
             self.stop_at(one)
@@ -388,21 +396,21 @@ class WornView(QWidget):
             else:
                 others.append(it)
 
+        both = {s: it for it in at.values() for s in G.takes_too(
+            catalog, it.key, it.worn_at)} if catalog is not None else {}
         name = self.name_of
         slots = []
         for place in places:
             it = ammo if place.slot == K.AMMO else at.get(place.slot)
+            other = it is None and place.slot in both
+            it = both[place.slot] if other else it
             shown = doc.shown(it) if it is not None else None
-            slots.append(_Slot(self.ring, place, name(place.slot), it, shown))
+            slots.append(_Slot(self.ring, place, name(place.slot), it, shown,
+                               other=other))
         for it in others:
             slots.append(_Slot(
                 self.ring, K.Place(it.worn_at, 0, 0, False, ""),
                 name(it.worn_at), it, doc.shown(it), listed=True))
-        axe = G.spot(G.OONGKA, G.GREATAXE)
-        if self.who == G.OONGKA and all(it.worn_at != axe for it in others):
-            slots.append(_Slot(self.ring, K.Place(
-                axe, 0, 0, False, places[0].sprite), name(axe), None, None,
-                listed=True))
         for s in slots:
             s.clicked.connect(lambda _c=False, s=s: self._clicked(s))
         self.ring.put(slots)
@@ -456,7 +464,7 @@ class WornView(QWidget):
     def take_focus(self) -> None:
         """Put the keyboard on the chosen slot."""
         for s in self.ring.slots:
-            if s.isChecked():
+            if s.isChecked() and not s.other:
                 s.setFocus()
 
     def show_found(self, numbers: set | None, text: str = "") -> None:
