@@ -92,6 +92,10 @@ _STATES = {M.HAVE: "save.map.state_have", WANT: "save.map.state_want",
 _OPEN = {M.HAVE: "save.map.nexus_have", WANT: "save.map.nexus_want",
          M.ADD: "save.map.nexus_add", M.HELD: "save.map.nexus_held"}
 
+#: and for a Memory Fragment
+_FOUND = {M.HAVE: "save.map.memory_have", WANT: "save.map.memory_want",
+          M.ADD: "save.map.memory_add", M.HELD: "save.map.state_held"}
+
 #: a choice that has no pins of its own -> those it is about
 _ABOUT = {M.UNMARK: M.HINTS}
 
@@ -534,6 +538,18 @@ class WorldMapView(QWidget):
         for k in T.KINDS:
             self._option(M.POINTS + k.id)
         self._option(M.UNMARK)
+        self._section(title_of(M.MEMORIES))
+        self._rows_col.addWidget(self._label(
+            tr("save.map.kind_memories_about"), 13))
+        self._memories = self._label("", 13, "dim")
+        self._rows_col.addWidget(self._memories)
+        show = self._memories_do = self._button(
+            tr("save.map.memories_show"), "", 14, 30)
+        show.clicked.connect(lambda: self._filter(
+            M.MEMORIES, M.MEMORIES not in self._shown))
+        show.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Fixed)
+        self._rows_col.addWidget(show)
         self._section(tr("save.map.section_shops"))
         self._option(M.SHOPS)
         self._section(tr("save.map.section_names"))
@@ -795,6 +811,8 @@ class WorldMapView(QWidget):
         book = self._edits.book
         self.canvas.region = book.region_at
         first: dict[str, int] = {}
+        for p in book.memories:
+            first.setdefault(M.MEMORIES, p.type)
         for p in book.points:
             first.setdefault(M.TRAVEL + p.travel if p.travel
                              else M.POINTS + p.kind, p.type)
@@ -832,6 +850,10 @@ class WorldMapView(QWidget):
         """The state of a place, or that it is chosen or taken out."""
         if card == M.HINTS and self._is_gone(p):
             return GONE
+        if card == M.MEMORIES:
+            j = self._doc.journal
+            return WANT if p.state == M.ADD and j is not None \
+                and j.is_new(p.point.know) else p.state
         want = p.point.know in self._opened if card.startswith(M.TRAVEL) \
             else card in self._chosen
         return WANT if want and p.state == M.ADD else p.state
@@ -887,6 +909,15 @@ class WorldMapView(QWidget):
             if card in self._shown:
                 layers.append((card, [(p, self._state(card, p))
                                       for p in places]))
+        found = {p.point.know for p in self._edits.places(M.MEMORIES)
+                 if p.state == M.HAVE}
+        n = len({p.know for p in self._edits.book.memories})
+        self._memories.setText(tr("save.map.memories_found",
+                                  found=f"{len(found):,}", n=f"{n:,}"))
+        self._memories_do.setText(tr(
+            "save.map.memories_hide" if M.MEMORIES in self._shown
+            else "save.map.memories_show"))
+        self._memories_do.setEnabled(bool(n))
         self.canvas.show_layers(layers)
 
     def _show_choice(self, r: _Row, c: M.Choice) -> None:
@@ -964,7 +995,8 @@ class WorldMapView(QWidget):
         name = self._name_of(pin)
         if pin.many > 1:
             name = trn("save.map.pin_and_more", pin.many - 1, name=name)
-        states = _OPEN if pin.card.startswith(M.TRAVEL) else _STATES
+        states = _OPEN if pin.card.startswith(M.TRAVEL) else \
+            _FOUND if pin.card == M.MEMORIES else _STATES
         return f"{name}\n{tr(states[pin.state])}"
 
     def _show_picked(self, pin: Pin | None) -> None:
@@ -980,7 +1012,10 @@ class WorldMapView(QWidget):
         self._card_where.setText(where)
         self._card_where.setVisible(bool(where))
         travel, does = pin.card.startswith(M.TRAVEL), ""
-        if pin.state == M.HAVE:
+        if pin.card == M.MEMORIES:
+            text = p.why or tr(_FOUND[pin.state])
+            does = "" if p.why else tr("save.map.memory_open")
+        elif pin.state == M.HAVE:
             text = tr("save.map.open_already" if travel
                       else "save.map.card_have")
         elif pin.state == GONE:
@@ -1028,6 +1063,18 @@ class WorldMapView(QWidget):
                                              *p.point.pixel))
                         self.canvas.setFocus()
                         return
+        if card.startswith(M.MEMORIES):
+            know = int(card.removeprefix(M.MEMORIES) or 0)
+            p = next((p for p in self._edits.places(M.MEMORIES)
+                      if p.point.know == know), None)
+            self._filter(M.MEMORIES, True)
+            if p is None:
+                self.said.emit(tr("save.map.memory_no_place"))
+                return
+            self.canvas.pick(Pin(M.MEMORIES, p, self._state(M.MEMORIES, p),
+                                 *p.point.pixel))
+            self.canvas.setFocus()
+            return
         r = self._rows.get(card)
         if r is not None:
             if (shows := _ABOUT.get(card, card)) in COLOURS:
@@ -1070,7 +1117,9 @@ class WorldMapView(QWidget):
     def _on_one(self) -> None:
         """Open the fast travel point that is picked, or leave it."""
         pin = self.canvas.selected
-        if pin is not None and self._one.text():
+        if pin is not None and pin.card == M.MEMORIES:
+            self.elsewhere.emit(f"{N.KNOW}{pin.place.point.know}")
+        elif pin is not None and self._one.text():
             self._do(lambda: self._edits.set(
                 f"{M.ONE}{pin.place.point.know}", pin.state != WANT))
             self.canvas.show_picked()       # the card may have grown

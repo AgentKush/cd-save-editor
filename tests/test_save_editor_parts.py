@@ -435,8 +435,8 @@ def show(p, kind: str) -> None:
 def test_the_parts_are_in_one_row_that_fits(page):
     p = page()
     assert [b.text().split(" (")[0] for b in p._kind_buttons.values()] == [
-        "Money", "Bag", "Worn gear", "Mounts", "Skills", "Map", "People", "Journal",
-        "Complete everything"]
+        "Money", "Bag", "Worn gear", "Mounts", "Camp", "Skills", "Map",
+        "People", "Journal", "Complete everything"]
     row = list(p._kind_buttons.values())[:-1]   # the last is above them
     places = [b.mapTo(p, b.rect().topLeft()) for b in row]
     assert [a.x() for a in places] == sorted(a.x() for a in places)
@@ -525,7 +525,7 @@ def test_the_names_of_the_parts_fit_a_narrow_window(page, lang):
             if wide > 1000:
                 assert p._closer == 0
             elif not fonts:
-                assert p._closer == (8 if lang == "en" else 13)
+                assert p._closer == 13
                 assert (second.count() > 1) == (lang == "de")
             order = [x.itemAt(i).widget() for x in (first, second)
                      for i in range(x.count() - 1)]

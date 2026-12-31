@@ -62,7 +62,7 @@ from cdse.i18n import tr, trn
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["AREAS", "CARD", "FOG", "LORE", "ON", "ONE", "POINTS", "SHOPS",
+__all__ = ["AREAS", "CARD", "FOG", "LORE", "MEMORIES", "ON", "ONE", "POINTS", "SHOPS",
            "TRAVEL", "UNMARK", "Choice", "MapEdits", "Place"]
 
 #: the first part of the map's cards in the save editor
@@ -76,6 +76,10 @@ SHOPS = f"{CARD}shops"
 POINTS, TRAVEL = f"{CARD}points/", f"{CARD}travel/"
 #: and before the knowledge of a single fast travel point
 ONE = f"{CARD}one/"
+
+#: the Memory Fragments, which are only shown here: the Journal adds them.
+#: With the knowledge of one behind it, that one
+MEMORIES = f"{CARD}memories/"
 
 #: taking out the grey marks that the app made, and the choice that makes them
 UNMARK, HINTS = f"{CARD}unmark", f"{POINTS}ruins"
@@ -628,6 +632,12 @@ class MapEdits:
 
     def places(self, card: str) -> list[Place]:
         """Where the things of a choice are, to draw them."""
+        if card == MEMORIES:
+            self._look()
+            return [Place(p, *(
+                (HAVE,) if p.know in self._known else
+                (HELD, self.dlc.why) if p.dlc and self.dlc.why else (ADD,)))
+                for p in self.book.memories]
         return [] if card in (FOG, *_ENTRIES) else list(self._plan(card).places)
 
     def _on(self, card: str) -> bool:

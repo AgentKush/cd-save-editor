@@ -82,6 +82,8 @@ from cdse.engine.knowledge_rule import (
     AHEAD,
     ASKED,
     COUNTED,
+    MEMORIES,
+    MEMORY,
     PAPER,
     QUEST,
     REMATCH,
@@ -1118,7 +1120,8 @@ class JournalEdits:
                          tr("save.quests.left_cant_change"))
         got = early(self.book, key,
                     None if self.quests_note else
-                    lambda k: self.planned(k, self._state(k)), self.dlc.why)
+                    lambda k: self.planned(k, self._state(k)), self.dlc.why,
+                    None if self.quests_note else self._quest_now)
         if self.work is not None and self.work.brings(key):
             return Early(tr("save.quests.know_with_quest"),
                          tr("save.quests.left_with_quests"))
@@ -1127,6 +1130,11 @@ class JournalEdits:
         return next((r for p in self.book.entries[key].partners
                      if not self.is_known(p) and (r := self.rule(p)).why),
                     got)
+
+    def _quest_now(self, quest: int) -> int | None:
+        """The state of a quest in the save, None too when it starts anew."""
+        return None if self.is_on(f"{QE.RESTART}{quest}") \
+            else self._quests.get(quest)
 
     def can_add(self, group: int = 0) -> list[int]:
         """What can be added at once in a group, or for 0 in all of them."""
@@ -1300,11 +1308,12 @@ class JournalEdits:
         had, book = self.learned(self._edits), self.book
         for k in had:
             if self._edits[f"{KNOW}{k}", ON] != _ANYWAY and (
-                    k in book.wanted or k in book.counts
+                    k in book.wanted or k in book.counts or k in MEMORIES
                     or book.entries[k].kind == J.QUEST) and early(
                         book, k, None if self.quests_note else
                         lambda s: self.planned(s, self._state(s)),
-                        self.dlc.why).about in _BY_QUESTS:
+                        self.dlc.why, None if self.quests_note
+                        else self._quest_now).about in (*_BY_QUESTS, MEMORY):
                 self._drop(f"{KNOW}{k}")
         if self.is_on(CATCH_UP) and not self.catch_up_steps():
             del self._edits[CATCH_UP, ON]

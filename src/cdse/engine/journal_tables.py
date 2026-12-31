@@ -252,6 +252,13 @@ class Group:
     story: bool = False
 
 
+#: the group of the Memory Fragments, which has others in it
+MEMORIES = 77
+#: the groups of the fish: small to large in fresh water and in the sea, and
+#: the legendary ones
+_FISH = (1310, 1311, 1312, 1320, 1321, 1322, 1330)
+
+
 @dataclass
 class JournalBook:
     """What the game's files say about the Journal."""
@@ -277,6 +284,12 @@ class JournalBook:
     #: knowledge -> the steps that count how many are known of a list it is
     #: on, or of its group
     counts: dict[int, tuple[int, ...]] = field(default_factory=dict)
+
+    @property
+    def fish(self) -> frozenset[int]:
+        """The knowledge of what can be caught with a rod."""
+        return frozenset(k for g in _FISH if g in self.groups
+                         for k in self.groups[g].entries)
 
     def quests(self, dlc: bool) -> QuestBook | None:
         return self.quests_dlc if dlc and self.quests_dlc is not None \

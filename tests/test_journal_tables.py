@@ -711,7 +711,7 @@ def test_the_games_knowledge(real):
     # in a new game, where no step has started
     rule = {k: early(real, k, lambda _s: None) for k in real.entries}
     offered = [e for k, e in real.entries.items() if not rule[k].why]
-    assert len(offered) == 4112
+    assert len(offered) == 4098    # without the scenes of quests
     # the islands that a challenge waits to see found, ten of them, and
     # counts from before it can be started
     islands = [k for k, of in real.wanted.items() if 1005024 in of]

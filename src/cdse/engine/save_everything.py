@@ -39,11 +39,13 @@ from cdse.engine import map_tables as W
 from cdse.engine import quest_edits as QE
 from cdse.engine import save_bag as B
 from cdse.engine import save_camp as C
+from cdse.engine import save_fishing as FI
 from cdse.engine import save_journal as N
 from cdse.engine import save_map as M
 from cdse.engine import save_people as P
 from cdse.engine import save_place as L
 from cdse.engine import save_supplies as U
+from cdse.engine import save_time as TM
 from cdse.engine import skill_tree as T
 from cdse.engine.game_data import BadValue
 from cdse.engine.quest_edits import Preview
@@ -99,6 +101,7 @@ _KNOWING = {
     R.COUNTED: "save.all.know_counted",
     R.PAPER: "save.all.know_paper",
     R.REMATCH: "save.all.know_rematch",
+    R.MEMORY: "save.all.know_memory",
     R.OF_DLC: "save.all.know_dlc"}
 _WITH_QUESTS = "save.all.know_with_quests"
 _GIFT = "save.all.trust_gift"
@@ -452,8 +455,8 @@ def _progress(edits: tuple) -> bool:
     the bag's size and the character's place. Those leave what the game has
     yet to finish as it is."""
     return any(edits[1:]) or any(
-        card not in (MONEY, C.CARD, L.CARD, B.CARD)
-        and not card.startswith(U.CARD)
+        card not in (MONEY, C.CARD, L.CARD, B.CARD, TM.CARD)
+        and not card.startswith((U.CARD, FI.CARD))
         for card, _name in edits[0])
 
 

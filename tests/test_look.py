@@ -317,7 +317,7 @@ def test_the_parts_leave_the_classic_look_alone(qapp):
 
 _VIEWS = _START + """
 from cdse.gui.look import tokens as T, views
-from cdse.gui.pages import (journal_view, mounts_view, people_canvas,
+from cdse.gui.pages import (camp_view, journal_view, mounts_view, people_canvas,
                              people_view,
                              quest_line_key, quest_tree_view, quest_view,
                              skill_tree_view,

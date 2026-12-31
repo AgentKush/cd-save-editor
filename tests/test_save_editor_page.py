@@ -796,7 +796,7 @@ def test_the_picker_says_why_not(opened, place):
         assert not any(refused()) and names() == [
             n for n in everything if n in names()]
         box.search.setText("Twitch gift ")
-        assert "Untick the box" in box.message.text()
+        assert "Untick “Only show" in box.message.text()
         assert not box.yesButton.isEnabled()
         box._only.click()
         assert box.list.current_key() == Y.GIFT
@@ -868,7 +868,7 @@ def test_the_picker_with_a_full_bag(opened, place):
         box._only.click()
         box.search.setText("sydmon")
         assert keys() == [] and not box.yesButton.isEnabled()
-        assert "Untick the box" in box.message.text()
+        assert "Untick “Only show" in box.message.text()
         box._only.click()
         box.search.setText("r")             # many have one
         assert len(keys()) > 5
@@ -1052,3 +1052,30 @@ def test_a_slot_shows_the_count_that_was_typed(opened, place):
     type_in(p, S.COUNT, "77")
     e = p._list.currentIndex().data(EntryModel.EntryRole)
     assert (e.count, e.refine) == (77, it.refine)
+
+
+def test_only_furniture(opened, place, monkeypatch):
+    from cdse.engine import save_houses as HO
+    from cdse.gui.pages.save_editor_page import AddPicker
+    Y.write_slot(place / "slot0")
+    monkeypatch.setattr(HO, "furniture", lambda _c: frozenset({Y.BREAD}))
+    p = opened()
+    open_first(p)
+
+    def look(box: AddPicker) -> None:
+        entries = box.list.entries
+        many = entries.rowCount()
+        assert box._homely.isVisible() and many > 1
+        box._homely.setChecked(True)
+        assert entries.rowCount() == 1 and entries.index_of(Y.BREAD).isValid()
+        box._homely.setChecked(False)
+        assert entries.rowCount() == many
+        box.reject()
+    with_picker(p, look)
+    # when the game doesn't say what it is, there is nothing to choose
+    monkeypatch.setattr(HO, "furniture", lambda _c: frozenset())
+
+    def without(box: AddPicker) -> None:
+        assert not box._homely.isVisible()
+        box.reject()
+    with_picker(p, without)

@@ -69,9 +69,12 @@ from cdse.engine import save_alerts as A
 from cdse.engine import save_bag as B
 from cdse.engine import save_builds as V
 from cdse.engine import save_camp as C
+from cdse.engine import save_comrades as CR
 from cdse.engine import save_dyes as Y
 from cdse.engine import save_file as F
+from cdse.engine import save_fishing as FI
 from cdse.engine import save_gear as G
+from cdse.engine import save_houses as HO
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_look as K
@@ -82,6 +85,7 @@ from cdse.engine import save_place as L
 from cdse.engine import save_sockets as X
 from cdse.engine import save_storage as R
 from cdse.engine import save_supplies as U
+from cdse.engine import save_time as TM
 from cdse.engine import skill_tree as T
 from cdse.engine.game_data import (
     ITEMS,
@@ -140,6 +144,8 @@ ROOM = "room"
 _CAMP = C.CARD, C.FULL
 #: the change that the character is put in the camp
 _GO = L.CARD, L.GO
+#: the change of the time of day
+_TIME = TM.CARD, TM.HOUR
 #: the change of the bag's size
 #: the cards of what the character and what the mounts wear
 ON_SOMEBODY = "worn/", H.RIDDEN
@@ -611,6 +617,8 @@ class OpenSave:
         self._made = 0                          # cards of added items so far
         #: what went with a change that was taken back, for :meth:`went`
         self._went: Counter[str] = Counter()
+        #: what of the camp went with another change
+        self._went_camp: list[str] = []
         #: the same for the character, who isn't moved any more
         self._stays = ""
         #: items whose number can't be changed
@@ -668,6 +676,9 @@ class OpenSave:
             C.LEVELS if self._note_unread else ())
         #: where the camp is in the save, once it was asked
         self._camp_at: L.Camp | None = None
+        self._clock: TM.Clock | None = None
+        #: the biggest catches in the save, once they were asked for
+        self._catches: dict[int, float] | None = None
         #: why the camp can't be made bigger and smaller, once it is known
         self._camp_whys: dict[bool, str] = {}
         chest: list[F.Obj] = []
@@ -761,6 +772,9 @@ class OpenSave:
         #: The horses and other mounts, the same way, by
         #: :meth:`open_mounts`.
         self.mounts: H.MountEdits | None = None
+        #: the comrades and the DLC's houses, once :meth:`open_camp` read them
+        self.comrades: CR.ComradeEdits | None = None
+        self.houses: HO.HouseEdits | None = None
         #: character -> the list of what they wear
         self._wearers: dict[int, tuple] = {}
         #: character -> where the bare hands are, if they are there, and the
@@ -830,6 +844,39 @@ class OpenSave:
                     lambda card: card in self._off or card in self._gone)
         return self.mounts
 
+    def open_camp(self, cancelled: Callable[[], bool] = lambda: False
+                  ) -> bool:
+        """Read who and what belongs to the camp, as :meth:`open_map` does
+        the map. The Journal has the names, so that is read before. Says
+        whether the comrades could be."""
+        journal = self.open_journal(cancelled)
+        with _one_reader(cancelled):
+            crew = CR.load_crew(self._catalog, cancelled)
+            houses = HO.load_houses(self._catalog, cancelled)
+            if journal is None or journal.book.entries is None:
+                return False
+            if self.comrades is None and crew is not None:
+                self.comrades = CR.ComradeEdits(
+                    self._body, crew, self._edits,
+                    self.dlc_access(*CR.DLC_TABLES), journal.is_known)
+            if self.houses is None and houses is not None:
+                self.houses = HO.HouseEdits(
+                    self._body, houses, self._edits,
+                    self.dlc_access(*HO.DLC_TABLES), journal.is_known)
+        return self.comrades is not None
+
+    def place_name(self, place: int) -> str:
+        """What a place that the camp's people can work at is called."""
+        know = self.comrades.crew.places.get(place, 0)
+        entry = self.journal.book.entries.get(know)
+        return entry.name if entry else tr("save.comrades.a_place")
+
+    @property
+    def _companions(self) -> int:
+        """How many numbers new companions and their gear take."""
+        return sum(x.new_numbers for x in (self.mounts, self.comrades)
+                   if x is not None)
+
     def open_names(self, cancelled: Callable[[], bool] = lambda: False
                    ) -> None:
         """Read what gives the names in the notifications of the Journal,
@@ -857,7 +904,8 @@ class OpenSave:
         for mine, read in ((self.map, out.open_map),
                            (self.people, out.open_people),
                            (self.journal, out.open_journal),
-                           (self.mounts, out.open_mounts)):
+                           (self.mounts, out.open_mounts),
+                           (self.comrades, out.open_camp)):
             if mine is not None:
                 read()
         if self.journal is not None and self.journal.work is not None \
@@ -927,8 +975,7 @@ class OpenSave:
                 movable=len(self._movable(True)), chest=self._chest_free(True))
         work = self.journal.work if self.journal is not None else None
         # new mounts and their gear take numbers too
-        taken_by_mounts = self.mounts.new_numbers \
-            if self.mounts is not None else 0
+        taken_by_mounts = self._companions
         now = (tuple((k, v) for k, v in self._edits.items()
                      if k[0] in (MONEY, B.CARD) or k[0].startswith("bag/")),
                tuple(self._added.values()), tuple(self._stored.items()),
@@ -1385,6 +1432,69 @@ class OpenSave:
             raise SaveProblem(why)
         self._edits[_GO] = 1
 
+    # -- the time of day --------------------------------------------------
+
+    @property
+    def clock(self) -> TM.Clock:
+        """The time in the save, without the changes."""
+        if self._clock is None:
+            self._clock = TM.read(self._body)
+        return self._clock
+
+    @property
+    def time_next(self) -> int | None:
+        """The hour that the changes move the time on to, or None."""
+        return self._edits.get(_TIME)
+
+    def move_time(self, hour: int | None) -> None:
+        """Have the time move on to this hour, or for None stay as it is.
+        Raises :class:`SaveProblem`."""
+        if hour is None:
+            self._edits.pop(_TIME, None)
+            return
+        if why := self.clock.why:
+            raise SaveProblem(why)
+        if not 0 <= hour < 24:
+            raise ValueError("no such hour")
+        self._edits[_TIME] = hour
+
+    # -- the biggest catches ----------------------------------------------
+
+    def _caught(self) -> dict[int, float]:
+        """What the save says of them; it is only asked for when
+        :meth:`catch` says that there is something."""
+        if self._catches is None:
+            self._catches = FI.read(self._body) or {}
+        return self._catches
+
+    def catch(self, know: int) -> int | None:
+        """The size of the biggest catch of a fish with the changes, in
+        tenths of a centimetre: 0 when there is none, and None when it isn't
+        a fish or can't be written in this save."""
+        book = self.journal and self.journal.book
+        if not book or know not in book.fish or not self._caught():
+            return None
+        return self._edits.get((f"{FI.CARD}{know}", FI.SIZE),
+                               FI.tenths(self._caught().get(know, 0)))
+
+    def most_of(self, know: int) -> int:
+        """The biggest size that can be typed in for a fish."""
+        return max(FI.MOST, FI.tenths(self._caught().get(know, 0)))
+
+    def set_catch(self, know: int, size: int) -> None:
+        """Change the biggest catch of a fish that is known in the save.
+        Raises :class:`SaveProblem`."""
+        if self.catch(know) is None or not self.journal.is_known(know) \
+                or self.journal.is_new(know):
+            raise BadValue(tr("save.fish.cant"))
+        if not 0 < size <= self.most_of(know):
+            raise BadValue(tr("save.fish.limit", n=f"{FI.MOST // 10}"))
+        at = f"{FI.CARD}{know}", FI.SIZE
+        if size == FI.tenths(self._caught().get(know, 0)):
+            self._edits.pop(at, None)
+        else:
+            self._edits[at] = size
+
     def move(self, card: str) -> None:
         """Move something from the bag to the storage, with all it has.
         Raises :class:`SaveProblem`."""
@@ -1840,6 +1950,33 @@ class OpenSave:
         if why := self.mounts.why_not_add(key) or self._no_number():
             raise SaveProblem(why)
         return self.mounts.add(key)
+
+    def more_pet_places(self) -> None:
+        """Give the places for pets that finished challenges give and the
+        save doesn't have."""
+        if self.mounts.lost_keys():
+            self._edits[H.PLACES, H.NEW] = 1
+
+    def add_comrade(self, card: str) -> None:
+        """Put a lost comrade back, or add the machine. Raises
+        :class:`SaveProblem`."""
+        if why := self.comrades.why_not_add(card) or self._no_number():
+            raise SaveProblem(why)
+        self.comrades.add(card)
+
+    def finish_job(self, card: str) -> None:
+        """Have a job of the camp's people nearly done. Raises
+        :class:`SaveProblem`."""
+        if why := self.comrades.why_not_finish(card):
+            raise SaveProblem(why)
+        self.comrades.finish(card)
+
+    def build_house(self, key: int, on: bool = True) -> None:
+        """Have a house of the DLC's, or not after all. Raises
+        :class:`SaveProblem`."""
+        if on and (why := self.houses.why_not(key)):
+            raise SaveProblem(why)
+        self.houses.set(key, on)
 
     def why_not_mount(self, card: str) -> str:
         """Why a mount can't be changed, or ""."""
@@ -2636,6 +2773,21 @@ class OpenSave:
                 out.append(Change(f"{card}|{name}", self.mounts.change_text(
                     card, name), card))
                 continue
+            if card.startswith(CR.CARD):
+                out.append(Change(f"{card}|{name}", self.comrades.change_text(
+                    card, self.place_name), card))
+                continue
+            if card.startswith(HO.CARD):
+                house = self.houses.houses[int(card.removeprefix(HO.CARD))]
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.houses.change", name=self.place_name(house.place)),
+                    card))
+                continue
+            if card == H.PLACES:
+                out.append(Change(f"{card}|{name}", trn(
+                    "save.animals.change_places", self.mounts.lost_places()),
+                    card))
+                continue
             if card.startswith(P.CARD):
                 if got := self.people.change(card, name):
                     out.append(Change(f"{got[0]}|{name}", got[1], got[0]))
@@ -2650,6 +2802,23 @@ class OpenSave:
             if card == L.CARD:
                 out.append(Change(f"{card}|{name}", tr(
                     _MOVED_TO[self.camp_place.spot.name]), card))
+                continue
+            if card == TM.CARD:
+                clock = self.clock
+                late = TM.to_clock(TM.next_at(clock.raw, value))[0] \
+                    > TM.to_clock(clock.raw)[0]
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.save.change_time_next_day" if late else
+                    "save.save.change_time", before=clock.text,
+                    after=f"{value:02d}:00"), card))
+                continue
+            if card.startswith(FI.CARD):
+                know = int(card.removeprefix(FI.CARD))
+                was = self._caught().get(know, 0)
+                out.append(Change(f"{card}|{name}", tr(
+                    "save.fish.change_line" if was else "save.fish.new_line",
+                    fish=self.journal.book.entries[know].name,
+                    before=f"{was:.1f}", after=f"{value / 10:.1f}"), card))
                 continue
             if card == B.CARD:
                 before, after = f"{self.bag_size:,}", f"{value:,}"
@@ -2745,13 +2914,50 @@ class OpenSave:
                 if self.camp_place.spot is None \
                 else tr("save.save.went_place", why=why)
         self._went += Counter(met=met, found=found)
-        return met + found + bool(why)
+        camp = self._settle_camp()
+        self._went_camp += camp
+        return met + found + bool(why) + len(camp)
+
+    def _settle_camp(self) -> list[str]:
+        """Take out houses, the machine and pets that another change had
+        made possible; gives what they are called."""
+        out = []
+        for card, name in list(self._edits):
+            if name == HO.BUILD and self.houses is not None:
+                key = int(card.removeprefix(HO.CARD))
+                # save() says why when it is the DLC
+                if not self.dlc_access(*HO.DLC_TABLES).why \
+                        and self.houses.why_not(key):
+                    out.append(self.place_name(self.houses.houses[key].place))
+                    self.houses.set(key, False)
+            elif name == CR.BACK and self.comrades is not None \
+                    and self.comrades.lacks_research(card):
+                out.append(self.comrades.comrade(card).who.name)
+                del self._edits[card, name]
+        if self.mounts is None:
+            return out
+        pets = [card for card, name in self._edits
+                if name == H.NEW and card != H.PLACES
+                and (m := self.mounts.mount(card)) is not None
+                and m.kind.group == H.PETS and m.kind.counted]
+        while pets:
+            taken, most = self.mounts.room(H.PETS)
+            if taken <= most:
+                break
+            card = pets.pop()               # the newest first
+            out.append(self.mounts.mount(card).title)
+            self._undo_mount(card, H.NEW)
+        return out
 
     def went(self) -> str:
         """What :meth:`settle` took out since this was asked before, as a
         sentence, or ""."""
         met, found = self._went["met"], self._went["found"]
         stays, self._stays = self._stays, ""
+        camp, self._went_camp = self._went_camp, []
+        if camp:
+            stays = " ".join(filter(None, (stays, tr(
+                "save.save.went_camp", names=", ".join(camp)))))
         self._went.clear()
         if found and met:
             text = trn("save.save.went_one_known_and_met" if found == 1
@@ -2953,7 +3159,7 @@ class OpenSave:
         got = next(islice(
             I.free_numbers(self._numbers | mine, self._about.counter),
             (self.journal.new_items() if self.journal else 0)
-            + (self.mounts.new_numbers if self.mounts else 0), None), None)
+            + self._companions, None), None)
         if got is None:
             raise SaveProblem(tr("save.save.add_no_numbers"))
         return got
@@ -3636,8 +3842,10 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
                 for path in doc._outdated(edits, moves)]
     gone = {x.path for x in leaving}        # these go as a whole
     for (card, name), value in edits.items():
-        if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD)) \
-                or card in (C.CARD, L.CARD, B.CARD, SEEN):
+        if card.startswith((T.CARD, M.CARD, P.CARD, N.CARD, H.CARD,
+                            FI.CARD, CR.CARD, HO.CARD)) \
+                or card in (C.CARD, L.CARD, B.CARD, TM.CARD, SEEN,
+                            H.PLACES):
             continue
         if name == SOCKETS:
             path = doc._at.get(card) or doc._held_at[card]
@@ -3685,6 +3893,8 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
     if doc.mounts is not None:
         doc.mounts.write(body, edits, wanted, counter=doc._about.counter,
                          when=doc._about.when)
+    if doc.comrades is not None:
+        doc.comrades.write(body, edits, wanted, counter=doc._about.counter)
     if (slots := edits.get(_SIZE)) is not None:
         block, bags, nth, _ = doc._path
         x, at = body.blocks[block].list(bags)[nth], "_varyExpandSlotCount"
@@ -3695,6 +3905,10 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
     if (full := edits.get(_CAMP)) is not None:
         wanted |= C.put_in(body, doc.camp_jobs()) if full \
             else C.take_out(body, doc._made_full)
+    if (H.PLACES, H.NEW) in edits:
+        wanted |= C.turn_on(body, doc.mounts.lost_keys())
+    if doc.houses is not None:
+        doc.houses.write(body, edits, wanted)
     if _GO in edits:
         wanted |= L.put(body, doc.camp_place.spot)
     skills = any(card.startswith(T.CARD) for card, _name in edits)
@@ -3709,6 +3923,13 @@ def _edited_body(doc: OpenSave, edits: dict[tuple[str, str], int],
         wanted |= doc.journal.write(
             body, edits, counter=doc._about.counter, when=doc._about.when,
             plan=plan)
+    if sizes := {int(card.removeprefix(FI.CARD)): size
+                 for (card, _name), size in edits.items()
+                 if card.startswith(FI.CARD)}:
+        wanted |= FI.put(body, sizes)
+    if _TIME in edits:
+        # after all that is written with the time of the save
+        wanted |= TM.put(body, edits[_TIME])
     if skills:
         nth = next(i for i, b in enumerate(body.blocks)
                    if b.type.name == T.BLOCK)
@@ -3934,6 +4155,11 @@ def save(doc: OpenSave) -> tuple[OpenSave, Backup]:
                 *H.DLC_TABLES).why) or doc.mounts.uses_dlc_gear() and (
             why := doc.dlc_access(*I.DLC_TABLES).why)):
         raise SaveProblem(tr("save.save.save_mounts_use_dlc", why=why))
+    if doc.comrades is not None and doc.comrades.uses_dlc() \
+            and not (dlc := doc.dlc_access(*CR.DLC_TABLES)).open or any(
+            card.startswith(HO.CARD) for card, _name in edits) \
+            and not (dlc := doc.dlc_access(*HO.DLC_TABLES)).open:
+        raise SaveProblem(tr("save.comrades.save_uses_dlc", why=dlc.why))
     if doc.journal is not None and doc.journal.uses_dlc() \
             and not (dlc := doc.dlc_access(*J.DLC_TABLES)).open:
         raise SaveProblem(tr("save.save.save_journal_uses_dlc", why=dlc.why))

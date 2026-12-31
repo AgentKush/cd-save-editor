@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
@@ -54,7 +54,9 @@ from cdse.engine import save_bag as B
 from cdse.engine import save_camp as C
 from cdse.engine import save_dyes as Y
 from cdse.engine import save_editor as S
+from cdse.engine import save_fishing as FI
 from cdse.engine import save_gear as G
+from cdse.engine import save_houses as HO
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_look as K
@@ -65,6 +67,7 @@ from cdse.engine import save_place as L
 from cdse.engine import save_stats as Z
 from cdse.engine import save_storage as R
 from cdse.engine import save_supplies as U
+from cdse.engine import save_time as TM
 from cdse.engine import skill_tree as T
 from cdse.engine.save_items import in_a_row
 from cdse.gui import accent, look
@@ -73,6 +76,7 @@ from cdse.gui.look import parts
 from cdse.gui.pages.bag_dialog import BagDialog, bag_text
 from cdse.gui.pages.build_dialog import BuildDialog, build_name
 from cdse.gui.pages.bulk_dialogs import CampDialog
+from cdse.gui.pages.camp_view import CampView
 from cdse.gui.pages.change_line import ChangeLine, end_threads, rule
 from cdse.gui.pages.dye_dialog import DyeDialog
 from cdse.gui.pages.everything_view import (
@@ -91,6 +95,7 @@ from cdse.gui.pages.skill_tree_view import SkillTreeView
 from cdse.gui.pages.slot_art import SlotArt
 from cdse.gui.pages.socket_dialog import SocketDialog
 from cdse.gui.pages.stats_view import told
+from cdse.gui.pages.time_dialog import TimeDialog, time_button, time_texts
 from cdse.gui.pages.widgets import (
     CardGrid,
     ItemPicker,
@@ -110,15 +115,16 @@ from cdse.platform import IS_LINUX, is_mac_game
 
 logger = logging.getLogger(__name__)
 
-MONEY, BAG, STORAGE, WORN, MOUNTS, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING = (
-    "money", "bag", "storage", "worn", "mounts", "skills", "map", "people",
-    "journal", "everything")
+(MONEY, BAG, STORAGE, WORN, MOUNTS, CAMP, SKILLS, MAP, PEOPLE, JOURNAL,
+ EVERYTHING) = (
+    "money", "bag", "storage", "worn", "mounts", "camp", "skills", "map",
+    "people", "journal", "everything")
 SILVER, COPPER = "silver", "copper"
 #: the parts of a save, in the order of their buttons, and their names
 _KINDS = {MONEY: "save.page.kind_money", BAG: "save.page.kind_bag",
           STORAGE: "save.page.kind_storage",
           WORN: "save.page.kind_worn", MOUNTS: "save.page.kind_mounts",
-          SKILLS: "save.page.kind_skills",
+          CAMP: "save.page.kind_camp", SKILLS: "save.page.kind_skills",
           MAP: "save.page.kind_map", PEOPLE: "save.page.kind_people",
           JOURNAL: "save.page.kind_journal",
           EVERYTHING: "save.page.kind_everything"}
@@ -126,12 +132,13 @@ _KINDS = {MONEY: "save.page.kind_money", BAG: "save.page.kind_bag",
 _PLACES = {BAG: I.BAG, STORAGE: R.STORAGE}
 #: how those that read the game's files are called in a sentence
 _WAITED = {MOUNTS: "save.page.waiting_mounts",
+           CAMP: "save.page.waiting_camp",
            MAP: "save.page.waiting_map",
            PEOPLE: "save.page.waiting_people",
            JOURNAL: "save.page.waiting_journal",
            EVERYTHING: "save.page.waiting_everything"}
 #: the parts with a view of their own
-_VIEWS = (MOUNTS, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING)
+_VIEWS = (MOUNTS, CAMP, SKILLS, MAP, PEOPLE, JOURNAL, EVERYTHING)
 #: the money's row; the bag's items have their place in the save, from 0,
 #: those of the storage theirs from this one, as do the special goods, the
 #: key items and what is worn, and added ones count down from -2. What the
@@ -152,6 +159,8 @@ WIDE = 1150
 #: the list of changes is at least this high
 _ONE_LINE = 34
 STATE, SLOTS, EDITOR, BACKUPS = range(4)
+#: the title of the part about the time of day
+TIME = "save.page.time_title"
 #: the card of the camp's resources, under the money
 STOCK = "stock"
 
@@ -378,6 +387,7 @@ class SaveEditorPage(QWidget):
         top.addLayout(words, 1)
         # a row of their own: there are too many for a narrow window
         self._kind_row = kinds = QWidget()
+        kinds.setMinimumWidth(1)            # until they are fitted
         lines = QVBoxLayout(kinds)
         lines.setContentsMargins(0, 0, 22, 8)
         lines.setSpacing(4)
@@ -457,6 +467,13 @@ class SaveEditorPage(QWidget):
         self._mounts.told.connect(lambda text: self._say(text, "label"))
         self._mounts.hide()
         middle.addWidget(self._mounts, 1)
+        self._camp = CampView(self._pictures)
+        self._camp.changed.connect(self._after_edit)
+        self._camp.said.connect(lambda text: self._say(text, "bad"))
+        self._camp.told.connect(lambda text: self._say(text, "label"))
+        self._camp.elsewhere.connect(self._go_to)
+        self._camp.hide()
+        middle.addWidget(self._camp, 1)
         self._people = PeopleView()
         self._people.changed.connect(self._after_edit)
         self._people.said.connect(lambda text: self._say(text, "bad"))
@@ -480,7 +497,8 @@ class SaveEditorPage(QWidget):
         self._everything.hide()
         middle.addWidget(self._everything, 1)
         #: they read the game's files one after the other
-        self._readers = {MOUNTS: self._mounts, MAP: self._map,
+        self._readers = {MOUNTS: self._mounts, CAMP: self._camp,
+                         MAP: self._map,
                          PEOPLE: self._people, JOURNAL: self._journal,
                          EVERYTHING: self._everything}
         col.addLayout(middle, 1)
@@ -545,10 +563,11 @@ class SaveEditorPage(QWidget):
         self._editor = ed = ItemPanel(self._art, self._pictures)
         ed.set_text.connect(self._on_text)
         ed.stepped.connect(self._on_step)
-        #: the title of the camp's section, in each language it was shown in
-        self._camp_titles: set[str] = set()
-        ed.pressed.connect(lambda title: self.go_to_camp()
-                           if title in self._camp_titles else self.fill_camp())
+        #: what the button of a section does, by its title in each language it
+        #: was shown in
+        self._does: dict[str, Callable[[], None]] = {}
+        ed.pressed.connect(
+            lambda title: self._does.get(title, self.fill_camp)())
         col.addWidget(ed, 1)
         self._move = button(tr("save.page.move_to_storage"), "plain", 34)
         self._move.clicked.connect(self.move_item)
@@ -930,8 +949,8 @@ class SaveEditorPage(QWidget):
         if self._writing:
             task = self._tasks[0]
             for v in self._readers.values():    # it waits for these
-                if v.loading is not None:
-                    v.loading.cancel()
+                for t in _loading(v):
+                    t.cancel()
             task.wait()
             failed = task.error is not None
             self._ended()
@@ -1188,6 +1207,7 @@ class SaveEditorPage(QWidget):
                                 (self._worn, kind == WORN or
                                  kind == BAG and self._wide),
                                 (self._mounts, kind == MOUNTS),
+                                (self._camp, kind == CAMP),
                                 (self._skills, kind == SKILLS),
                                 (self._map, kind == MAP),
                                 (self._people, kind == PEOPLE),
@@ -1208,6 +1228,8 @@ class SaveEditorPage(QWidget):
             self._skills.show_skills(self._doc.skills, self._catalog)
         elif kind == MOUNTS:
             self._mounts.show_mounts(self._doc, self._catalog)
+        elif kind == CAMP:
+            self._camp.show_camp(self._doc, self._catalog)
         elif kind == MAP:
             self._map.show_map(self._doc, self._catalog)
         elif kind == PEOPLE:
@@ -1640,9 +1662,11 @@ class SaveEditorPage(QWidget):
                     notes = (tr("save.page.money_slots", slots=f"{slots:,}",
                                 silver=f"{stack // 100:,}"),)
             if self._kind == MONEY:         # in the bag it is only a slot
-                more = (place := _place_section(doc), _stock_section(
+                more = (place := _place_section(doc),
+                        time := _time_section(doc), _stock_section(
                     doc, self._no_items and self.game()[0] is not None))
-                self._camp_titles.add(place.title)
+                self._does |= {place.title: self.go_to_camp,
+                               time.title: self.change_time}
         else:
             it = doc.item(card)
             if it is None:
@@ -1801,6 +1825,8 @@ class SaveEditorPage(QWidget):
             self._skills.refresh()
         elif self._kind == MOUNTS:
             self._mounts.refresh()
+        elif self._kind == CAMP:
+            self._camp.refresh()
         elif self._kind == MAP:
             self._map.refresh()
         elif self._kind == PEOPLE:
@@ -1845,6 +1871,33 @@ class SaveEditorPage(QWidget):
                       "good", tr("save.page.take_back"), self.go_to_camp)
         else:
             self._say(tr("save.page.character_not_moved"), "label")
+
+    def change_time(self) -> None:
+        """Ask which hour the time is moved on to, or take that back."""
+        self._editor.settle()
+        doc = self._doc
+        if doc.time_next is not None:
+            doc.move_time(None)
+            self._after_edit()
+            self._say(tr("save.page.time_stays"), "label")
+            return
+        if self._tasks:
+            return
+        box = TimeDialog(doc, self.window())
+        try:
+            if not box.exec():
+                return
+            hour = box.hour
+        finally:
+            box.deleteLater()
+        try:
+            doc.move_time(hour)
+        except S.SaveProblem as e:
+            self._say(str(e), "bad")
+            return
+        self._after_edit()
+        self._say(tr("save.page.time_moved", time=f"{hour:02d}:00"), "good",
+                  tr("save.page.take_back"), self.change_time)
 
     def _on_told(self, text: str) -> None:
         """Something was done in the Journal."""
@@ -2356,11 +2409,14 @@ class SaveEditorPage(QWidget):
         """Show what a change is on: the money, the camp and its resources,
         the bag's size, a skill, the map, somebody, the Journal, or something
         in the bag or the storage."""
-        if kind := {S.MONEY: MONEY, L.CARD: MONEY, C.CARD: STORAGE,
+        if kind := {S.MONEY: MONEY, L.CARD: MONEY,
+                    TM.CARD: MONEY, C.CARD: STORAGE,
                     B.CARD: BAG, S.SEEN: BAG}.get(card):
             self.show_kind(kind)
             if card == L.CARD:
                 self._editor.go_to(tr(PLACE))
+            elif card == TM.CARD:
+                self._editor.go_to(tr(TIME))
             return
         if card.startswith(U.CARD):
             self.show_kind(MONEY)
@@ -2374,6 +2430,10 @@ class SaveEditorPage(QWidget):
             self.show_kind(MAP)
             self._map.go_to(card)
             return
+        if self._camp.part_of(card):
+            self.show_kind(CAMP)
+            self._camp.go_to(card)
+            return
         if card.startswith(H.CARD):
             self.show_kind(MOUNTS)
             self._mounts.go_to(card)
@@ -2382,7 +2442,7 @@ class SaveEditorPage(QWidget):
             self.show_kind(PEOPLE)
             self._people.go_to(card)
             return
-        if card.startswith(N.CARD):
+        if card.startswith((N.CARD, FI.CARD)):
             self.show_kind(JOURNAL)
             self._journal.go_to(card)
             return
@@ -2431,9 +2491,9 @@ class SaveEditorPage(QWidget):
         if not doc.changes():
             return
         names = self._journal.hold_names()  # nobody waits for those
-        reading = {k: t for k, v in self._readers.items()
-                   if (t := v.loading) is not None and t not in names}
-        waits = [t.over for t in (*reading.values(), *names)]
+        reading = {k: of for k, v in self._readers.items()
+                   if (of := [t for t in _loading(v) if t not in names])}
+        waits = [t.over for t in (*chain(*reading.values()), *names)]
         text = tr("save.page.saving")
 
         def work(task: Task) -> tuple[S.OpenSave, S.Backup]:
@@ -2689,6 +2749,14 @@ def _place_section(doc: S.OpenSave) -> D.Section:
         button_on=doc.goes_to_camp or not doc.why_not_go())
 
 
+def _time_section(doc: S.OpenSave) -> D.Section:
+    """The time of day, under the money."""
+    can = not doc.clock.why
+    return D.Section(
+        tr(TIME), (), notes=time_texts(doc),
+        button=time_button(doc) if can else "", button_on=can)
+
+
 def _stock_section(doc: S.OpenSave, unread: bool) -> D.Section:
     """The camp's resources under the money. ``unread``: there is a game, but
     its items couldn't be read."""
@@ -2870,6 +2938,13 @@ def _scrolling(margins: tuple[int, int, int, int] = (36, 14, 22, 22),
     return area, col
 
 
+def _loading(view: QWidget) -> list[Task]:
+    """The workers of a part of the page that read now."""
+    if isinstance(view, CampView):
+        return view.all_loading
+    return [] if view.loading is None else [view.loading]
+
+
 class AddPicker(ItemPicker):
     """The mod maker's picker, with the count or refine level to choose.
     ``card`` is the engine's id of what was added, "" when nothing was.
@@ -2919,6 +2994,7 @@ class AddPicker(ItemPicker):
             # only by the name that shows, so also none without one
             got = [e for e in catalog.search(D.ITEMS, text)
                    if catalog.is_named(e.key)
+                   and (not self._homely.isChecked() or e.key in homely)
                    and (slot is None or G.goes_in(catalog, e.key, slot))
                    and all(w in e.title.casefold() for w in words)]
             out = [replace(e, internal=line(e)) for e in got
@@ -2934,6 +3010,9 @@ class AddPicker(ItemPicker):
         self._doc = doc
         self.card = ""
         self._only = CheckBox(tr("save.page.only_addable"))
+        #: only what can be placed in a house
+        self._homely = CheckBox(tr("save.page.only_furniture"))
+        homely = HO.furniture(catalog) if slot is None else ()
         super().__init__(
             catalog, pictures,
             tr("save.page.add_for_about", slot=where)
@@ -2952,10 +3031,15 @@ class AddPicker(ItemPicker):
         self.list.setFixedHeight(max(150, min(
             380, parent.window().height() - (560 if self._full else 480)
             - 40 * look.on())))
-        self.viewLayout.insertWidget(
-            self.viewLayout.indexOf(self.list), self._only)
-        self._only.toggled.connect(
-            lambda _on: self._find(self.search.text()))
+        ticks = QHBoxLayout()
+        ticks.setSpacing(18)
+        self.viewLayout.insertLayout(
+            self.viewLayout.indexOf(self.list), ticks)
+        for tick in (self._only, self._homely):
+            ticks.addWidget(tick)
+            tick.toggled.connect(lambda _on: self._find(self.search.text()))
+        ticks.addStretch(1)
+        self._homely.setVisible(bool(homely))
         self._setting: D.Setting | None = None
         self._field: NumberField | None = None
         self._choice = QWidget()
@@ -2977,10 +3061,13 @@ class AddPicker(ItemPicker):
     def _find(self, text: str) -> None:
         super()._find(text)
         rows, wanted = self.list.entries, text.strip().casefold()
-        if not rows.rowCount() and not wanted:
+        if not rows.rowCount() and self._homely.isChecked():
+            self._say(tr("save.page.no_furniture"))
+        elif not rows.rowCount() and not wanted:
             self._say(tr("save.page.nothing_addable"))
         elif not rows.rowCount() and self._only.isChecked():
-            self._say(tr("save.page.name_not_addable"))
+            self._say(tr("save.page.name_not_addable",
+                         box=self._only.text()))
         if self._choice is None:
             return
         if wanted:

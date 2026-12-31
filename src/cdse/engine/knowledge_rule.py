@@ -20,17 +20,28 @@ from dataclasses import dataclass, replace
 from cdse.engine import journal_tables as J
 from cdse.i18n import tr
 
-__all__ = ["AHEAD", "ALWAYS", "ASKED", "COUNTED", "DLC", "HIDDEN", "NONE",
-           "OF_DLC", "PAPER", "QUEST", "REMATCH", "STORY", "UNREAD", "WAITED",
+__all__ = ["AHEAD", "ALWAYS", "ASKED", "COUNTED", "DLC", "HIDDEN",
+           "MEMORIES", "MEMORY", "NONE", "OF_DLC", "PAPER", "QUEST",
+           "REMATCH", "STORY", "UNREAD", "WAITED",
            "Early", "early"]
 
 #: what an answer is about, for a part with words of its own
 (NONE, UNREAD, ALWAYS, HIDDEN, ASKED, QUEST, WAITED, AHEAD, COUNTED, PAPER,
- REMATCH, STORY, OF_DLC) = (
+ REMATCH, STORY, OF_DLC, MEMORY) = (
     "none", "unread", "always", "hidden", "asked", "quest", "waited", "ahead",
-    "counted", "paper", "rematch", "story", "dlc")
+    "counted", "paper", "rematch", "story", "dlc", "memory")
 
-#: the states of a step in a save
+#: Memory Fragments that one sees in a scene of a quest, and the QuestKey of
+#: it. No table says that a step waits for them. Those of the first quest are
+#: named by it; the others were learned while that quest ran, by the times in
+#: the save of a player who had played it all, so that is likely and no more.
+MEMORIES = {
+    1003567: 10011000, 1003568: 10011000, 1003573: 10011000,
+    1001503: 1000725, 1001487: 1000725, 1001488: 1000725, 1001489: 1000725,
+    1003580: 1000267, 1003574: 1001076, 1006109: 1000716, 1006807: 1000732,
+    1006892: 1000732, 1002214: 1000004, 1000551: 1000026}
+
+#: the states of a step in a save, and of a quest
 _RUNS, _FINISHED = 2, 5
 
 
@@ -80,6 +91,8 @@ _PAPER = Early(many="save.people.rule_paper_short",
 _REMATCH = Early(many="save.people.rule_rematch_short",
                  warn="save.people.rule_rematch_warn", alone=True,
                  about=REMATCH)
+_MEMORY = Early("save.people.rule_memory_why", "save.people.rule_memory_short",
+                about=MEMORY)
 _STORY = Early(warn="save.people.rule_story_warn", about=STORY)
 _FINE = Early()
 
@@ -96,12 +109,14 @@ def _said(e: Early) -> Early:
 
 
 def early(book: J.JournalBook, key: int,
-          step: Callable[[int], int | None] | None, dlc_why: str = "") -> Early:
+          step: Callable[[int], int | None] | None, dlc_why: str = "",
+          quest: Callable[[int], int | None] | None = None) -> Early:
     """Whether knowledge ``key`` may be added before the player finds it.
 
     ``step`` gives the state of a step of a quest or challenge in the save
     (None for one that isn't there); leave it out when the save's quests
     can't be read. ``dlc_why`` says why the DLC's part can't be used, or "".
+    ``quest`` gives the state of a quest the same way.
     Whether it is known already is for the caller to look up.
 
     THE EVIDENCE (game 2.07.03, all its tables, and ten saves of two games)
@@ -150,6 +165,9 @@ def early(book: J.JournalBook, key: int,
       recipes, dyes, furniture, a bank, a visitor) only opens.
     * STORY is asked for by hints on the screen and nothing else. It can be
       added, but it tells what hasn't happened yet.
+    * MEMORY is a memory that is seen in a scene of a quest. Nobody has
+      seen what the scene does when it is known already, so these wait until
+      the quest is finished (:data:`MEMORIES`).
     * Skills cost points and a nexus also has a record on the map, so those
       belong to the parts that write both.
 
@@ -164,6 +182,9 @@ def early(book: J.JournalBook, key: int,
         return _said(_BY_KIND[e.kind])
     if e.dlc and dlc_why:
         return DLC(dlc_why)
+    if (of := MEMORIES.get(key)) and (
+            quest is None or quest(of) != _FINISHED):
+        return _said(_MEMORY)
     wanted, counts = book.wanted.get(key, ()), book.counts.get(key, ())
     states = [step(s) for s in wanted] if step else []
     if _RUNS in states or wanted and step is None and e.kind != J.QUEST:

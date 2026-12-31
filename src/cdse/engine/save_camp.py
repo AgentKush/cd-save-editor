@@ -273,14 +273,20 @@ def _held(body: F.Body) -> tuple[tuple[int, str], F.Obj]:
 def put_in(body: F.Body, jobs: Iterable[Job]) -> dict[tuple, Any]:
     """Put the levels of these in, last in the list as the game does. Gives
     the differences there must be."""
+    return turn_on(body, [j.level for j in jobs])
+
+
+def turn_on(body: F.Body, keys: Iterable[int]) -> dict[tuple, Any]:
+    """The same for any of the game's variables that the save doesn't
+    have."""
     path, block = _held(body)
     t = next((t for t in body.types if t.name == _ROW), None)
     if t is None:
         raise F.UnknownSave("the camp isn't stored as it is known")
     rows, out = block.raw(_LIST).items, {}
-    for j in jobs:
+    for key in keys:
         x = F.Obj(t, [None] * len(t.fields))
-        for name, value in ((_KEY, j.level), (_ON, 1)):
+        for name, value in ((_KEY, key), (_ON, 1)):
             x.values[t.index[name]] = x.bytes_for(name, value)
         out[(*path, len(rows), F.NEW)] = None, x
         rows.append(x)

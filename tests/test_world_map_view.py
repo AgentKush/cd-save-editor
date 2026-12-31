@@ -28,6 +28,7 @@ from cdse.engine import game_data as D
 from cdse.engine import map_tables as T
 from cdse.engine import save_editor as S
 from cdse.engine import save_map as M
+from cdse.engine.save_journal import KNOW as M_KNOW
 from tests import map_synthetic as P
 from tests import save_editor_synthetic as Y
 
@@ -88,7 +89,7 @@ def page(_qapp, tmp_path, monkeypatch, gate):
     p = SaveEditorPage()
     p.cat = Catalog()
     p.game = lambda: (GAME, None, p.cat)
-    p.resize(1050, 640)
+    p.resize(1100, 640)                 # narrower, two ores share no square
     p.show()
     wait(lambda: not p._tasks)
     open_map(p)
@@ -495,6 +496,34 @@ def test_the_plain_map_in_every_language():
     im, sea = _region_picture(book), QColor(WATER).rgb()
     assert im.pixel(0, 0) != sea
     assert im.pixel(im.width() - 1, im.height() - 1) == sea
+
+
+def test_the_memories_are_shown_and_lead_to_the_journal(page, monkeypatch):
+    v = page._map
+    known = next(iter(v._edits._known))
+    spots = tuple(T.Point(77, P.uuid(200 + i), 300.0 * i, 0, 0, "", dlc,
+                          know=know)
+                  for i, (know, dlc) in enumerate(
+                      ((known, False), (987001, False), (987002, True))))
+    monkeypatch.setattr(v._edits.book, "memories", spots)
+    v.refresh()
+    assert "found 1 of the 3" in v._memories.text()
+    click(v._memories_do)
+    assert [s for c, got in v.canvas._layers if c == M.MEMORIES
+            for _p, s in got] == [M.HAVE, M.ADD, M.HELD]
+    went = []
+    v.elsewhere.disconnect()
+    v.elsewhere.connect(went.append)
+    v.go_to(f"{M.MEMORIES}987001")
+    assert v._card_name.text() == "Memory Fragments"
+    assert "haven't found" in v._card_text.text()
+    click(v._one)
+    assert went == [f"{M_KNOW}987001"]
+    v.go_to(f"{M.MEMORIES}987002")          # the DLC is locked
+    assert v._one.isHidden() and v._card_text.text()
+    click(v._memories_do)
+    assert v.canvas.selected is None
+    assert not page._doc.changes()
 
 
 def test_near_ones_are_one_pin(page):

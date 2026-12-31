@@ -87,9 +87,11 @@ COLOURS = {
     f"{M.POINTS}camps": "#ff9166", f"{M.POINTS}boxes": "#f2e3b3",
     f"{M.POINTS}bells": "#ffe45c", f"{M.POINTS}games": "#ff8fc8",
     f"{M.POINTS}plants": "#8fdc72", f"{M.POINTS}ores": "#c9d3de",
-    f"{M.POINTS}ruins": "#7f93b8"}
+    f"{M.POINTS}ruins": "#7f93b8", M.MEMORIES: "#e58ad0"}
 _KINDS = {f"{start}{k.id}": k for start, kinds in (
     (M.TRAVEL, T.TRAVEL), (M.POINTS, T.KINDS)) for k in kinds}
+_KINDS[M.MEMORIES] = T.Kind("memories", "save.map.kind_memories",
+                            "save.map.kind_memories_about")
 #: the state of a pin that is chosen, and of one that is to be taken out; the
 #: others are the engine's
 WANT, GONE = "want", "gone"

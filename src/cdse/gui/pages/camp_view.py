@@ -1,0 +1,523 @@
+"""The player's camp, a part of the save editor: the comrades and their jobs,
+the animals, and the houses of the DLC's.
+
+What a save has and what can be changed is in ``cdse.engine.save_comrades``,
+``save_mounts`` and ``save_houses``. All of them are shown the way the mounts
+are.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import NamedTuple
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cdse.engine import quest_edits as E
+from cdse.engine import save_comrades as CR
+from cdse.engine import save_houses as HO
+from cdse.engine import save_mounts as H
+from cdse.engine.game_data import Catalog
+from cdse.engine.save_editor import OpenSave
+from cdse.gui.pages.mounts_view import MountsView, _Portrait
+from cdse.gui.pages.people_canvas import Face
+from cdse.gui.pages.people_view import _QSS, _Row
+from cdse.gui.pages.quest_dialogs import UNTRIED
+from cdse.gui.pages.skill_tree_view import game_font, put_in_tab_order
+from cdse.gui.pages.widgets import Pictures, Task
+from cdse.i18n import tr, trn
+
+__all__ = ["CampView", "ComradesView", "HousesView"]
+
+_HOW = {CR.HERE: "save.comrades.how_here", CR.SHOP: "save.comrades.how_shop",
+        CR.GONE: "save.comrades.how_gone"}
+
+
+class _Shown(NamedTuple):
+    """What the panel says of what is chosen."""
+
+    title: str
+    picture: str
+    gold: str = ""
+    #: (text, part) under the title
+    lines: tuple[tuple[str, str], ...] = ()
+    #: (text, what it does, whether it can be) for each button
+    buttons: tuple[tuple[str, Callable[[], object], bool], ...] = ()
+    #: (text, part) under all that
+    below: tuple[tuple[str, str], ...] = ()
+
+
+class _Part(MountsView):
+    """A list with a panel that has a picture, some sentences and buttons."""
+
+    _NO_GAME, _LOADING = "save.camp.no_game", "save.camp.loading"
+
+    def __init__(self, pictures: Pictures):
+        super().__init__(pictures)
+        self.add_one.hide()
+
+    @staticmethod
+    def _read(doc: OpenSave, cancelled: Callable[[], bool]) -> object | None:
+        return doc if doc.open_camp(cancelled) else None
+
+    def _rows(self) -> list[_Row]:
+        raise NotImplementedError
+
+    def _shown(self) -> _Shown | None:
+        """What is chosen, None when there is nothing."""
+        raise NotImplementedError
+
+    def refresh(self) -> None:
+        if self.edits is None or self._pages.currentIndex() != 1:
+            return
+        rows = self._rows()
+        if self._card not in {r.id for r in rows}:
+            self._card = rows[0].id if rows else ""
+        self.list.show_rows(rows, self._card)
+        self._show_panel()
+
+    def _show_panel(self) -> None:
+        shown = self._shown()
+        state = id(self.edits), self._card, shown and (
+            shown._replace(buttons=()), [(t, on) for t, _do, on
+                                         in shown.buttons])
+        if state == self._built:
+            return
+        had = self.focusWidget()
+        inside = had is not None and self._scroll.widget().isAncestorOf(had)
+        self._built = state
+        self._clear()
+        self._scroll.verticalScrollBar().setValue(0)
+        col = self._col
+        if shown is None:
+            col.addWidget(self._label(tr("save.houses.none"), 15, "dim"))
+            col.addStretch(1)
+            self._fit()
+            return
+        head = QWidget()
+        top = QHBoxLayout(head)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(18)
+        picture = _Portrait(self)
+        picture.face = Face(name=shown.title, picture=shown.picture)
+        top.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(3)
+        words.addWidget(self._label(shown.title, 22))
+        if shown.gold:
+            words.addWidget(self._label(shown.gold, 14, "gold"))
+        for text, part in shown.lines:
+            words.addWidget(self._label(text, 14, part))
+        words.addSpacing(4)
+        self.does: list[QPushButton] = []
+        for text, do, on in shown.buttons:
+            b = self._button(text, "", 13, 30)
+            b.setEnabled(on)
+            b.clicked.connect(lambda _c=False, do=do: do())
+            words.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+            self.does.append(b)
+        words.addStretch(1)
+        top.addLayout(words, 1)
+        col.addWidget(head)
+        for text, part in shown.below:
+            col.addWidget(self._label(text, 13, part))
+        col.addStretch(1)
+        self._fit()
+        put_in_tab_order(self)
+        if inside:                          # what had it is gone
+            next((b for b in self.does if b.isEnabled()),
+                 self.list).setFocus()
+
+    def _undo(self, card: str, name: str) -> None:
+        self._do(lambda: self._doc.undo(f"{card}|{name}"))
+
+
+class ComradesView(_Part):
+    """The comrades, and the jobs that some of them are on."""
+
+    #: a change is shown on another part of the save editor
+    elsewhere = Signal(str)
+
+    _READING, _UNREAD = "save.comrades.reading", "save.comrades.not_read"
+
+    def __init__(self, pictures: Pictures):
+        super().__init__(pictures)
+        self.list.setAccessibleName(tr("save.comrades.list"))
+        self.top_all.setText(tr("save.comrades.show_names"))
+        self.top_all.setCheckable(True)
+        self.top_all.clicked.disconnect()
+        self.top_all.clicked.connect(self.refresh)
+        self.top_all.show()
+
+    def _named(self, c: CR.Comrade) -> bool:
+        """Whether the player may read who it is: those who haven't joined
+        yet belong to the story."""
+        return c.how != CR.NOT_YET or c.new or self.top_all.isChecked() \
+            or c.who.key == CR.MACHINE \
+            and not self._doc.comrades.why_not_add(c.card)
+
+    def _rows(self) -> list[_Row]:
+        of, rows = self._doc.comrades, []
+        for j in of.jobs():
+            title, picture = self._place(j.place)
+            rows.append(_Row(j.card, Face(
+                name=title, picture=picture, changed=j.done), tr(
+                "save.comrades.row_job_done") if j.done else tr(
+                "save.comrades.row_job", n=j.percent)))
+        people = of.comrades()
+        people.sort(key=lambda c: (c.how != CR.GONE, c.how == CR.NOT_YET))
+        for c in people:
+            named = self._named(c)
+            how = tr("save.comrades.how_new") if c.new else \
+                tr("save.comrades.how_away", place=self._place(c.place)[0]) \
+                if c.how == CR.AWAY else self._quest_line(c) \
+                if c.how == CR.NOT_YET else tr(_HOW[c.how])
+            rows.append(_Row(c.card, Face(
+                name=c.who.name if named else tr("save.comrades.unnamed"),
+                picture=c.who.picture if named else "", changed=c.new,
+                unmet=c.how in (CR.NOT_YET, CR.GONE) and not c.new), how))
+        self.count.setText(tr("save.comrades.count", n=of.count[0],
+                              most=of.count[1]))
+        self.top_all.setVisible(any(
+            c.how == CR.NOT_YET and not c.new for c in people))
+        return rows
+
+    def _place(self, place: int) -> tuple[str, str]:
+        """What a place is called, and its picture."""
+        entry = self._doc.journal.book.entries.get(
+            self._doc.comrades.crew.places.get(place, 0))
+        return self._doc.place_name(place), entry.picture if entry else ""
+
+    def _quest(self, key: int) -> str:
+        """What a quest is called, "" when the Journal doesn't have it."""
+        quests = self._doc.journal.quests
+        q = quests.book.quests.get(key) if quests is not None else None
+        return q.title if q else ""
+
+    def _quest_line(self, c: CR.Comrade) -> str:
+        if c.who.key == CR.MACHINE:
+            return tr("save.comrades.how_machine")
+        if title := self._quest(c.who.quest):
+            return tr("save.comrades.how_quest", quest=title)
+        return tr("save.comrades.how_not_yet")
+
+    def _shown(self) -> _Shown | None:
+        if self._card.startswith(CR.JOB):
+            return self._job()
+        doc, c = self._doc, self._doc.comrades.comrade(self._card)
+        if c is None:
+            return None
+        if not self._named(c):
+            return _Shown(tr("save.comrades.unnamed"), "", "", (
+                (self._quest_line(c), ""),), self._to_quest(c), (
+                (tr("save.comrades.names_hidden"), "dim"),))
+        lines, buttons, below = [], [], []
+        if c.new:
+            lines.append((tr("save.comrades.is_new"), "good"))
+            buttons.append((tr("save.mounts.take_back"),
+                            lambda: self._undo(c.card, CR.BACK), True))
+            below.append((tr(UNTRIED), "dim"))
+        elif c.how == CR.NOT_YET:
+            lines.append((self._quest_line(c), ""))
+            why = doc.comrades.why_not_add(c.card)
+            if c.who.key == CR.MACHINE and not why:
+                buttons.append((tr("save.comrades.add_machine"),
+                                lambda: self._add(c.card), True))
+                below.append((tr("save.comrades.machine_about"), "dim"))
+                if not doc.journal.is_known(CR.TAUGHT):
+                    below.append((tr("save.comrades.machine_entry",
+                                     name=c.who.name), "dim"))
+                below.append((tr(UNTRIED), "dim"))
+            else:
+                below.append((why, "dim"))
+                buttons += self._to_quest(c)
+        elif c.how == CR.GONE:
+            why = doc.comrades.why_not_add(c.card)
+            lines.append((tr("save.comrades.is_gone", name=c.who.name), ""))
+            buttons.append((tr("save.comrades.put_back"),
+                            lambda: self._add(c.card), not why))
+            below += [(why, "bad")] if why else [
+                (tr("save.comrades.put_back_about"), "dim"),
+                (tr(UNTRIED), "dim")]
+        elif c.how == CR.AWAY:
+            lines.append((tr("save.comrades.how_away",
+                             place=self._place(c.place)[0]), ""))
+        else:
+            lines.append((tr(_HOW[c.how]), ""))
+        if c.how not in (CR.NOT_YET, CR.GONE):
+            below.append((tr("save.comrades.nothing_to_change"), "dim"))
+        return _Shown(c.who.name, c.who.picture, c.who.role, tuple(lines),
+                      tuple(buttons), tuple(below))
+
+    def _to_quest(self, c: CR.Comrade) -> tuple:
+        if not c.who.quest or not self._quest(c.who.quest):
+            return ()
+        return ((tr("save.comrades.to_quest"), lambda: self.elsewhere.emit(
+            f"{E.FINISH}{c.who.quest}"), True),)
+
+    def _add(self, card: str) -> None:
+        name = self._doc.comrades.comrade(card).who.name
+        if self._do(lambda: self._doc.add_comrade(card)):
+            self.told.emit(tr("save.mounts.told_added", mount=name))
+
+    def _job(self) -> _Shown | None:
+        of = self._doc.comrades
+        j = next((j for j in of.jobs() if j.card == self._card), None)
+        if j is None:
+            return None
+        title, picture = self._place(j.place)
+        why = of.why_not_finish(j.card)
+        people = ", ".join(sorted(
+            of.crew.people[k].name for k in j.people if k in of.crew.people))
+        below = [(tr("save.comrades.job_people", names=people), "")] \
+            if people else []
+        if why:
+            below.append((why, "bad"))
+        else:
+            below.append((tr("save.comrades.job_repeats" if j.repeats else
+                             "save.comrades.job_about"), "dim"))
+            below.append((tr(UNTRIED), "dim"))
+        return _Shown(title, picture, tr("save.comrades.job"), ((
+            tr("save.comrades.job_nearly") if j.done else tr(
+                "save.comrades.job_percent", n=j.percent),
+            "good" if j.done else ""),), ((
+                tr("save.comrades.job_undo"),
+                lambda: self._undo(j.card, CR.DONE), True) if j.done else (
+                tr("save.comrades.job_finish"), lambda: self._do(
+                    lambda: self._doc.finish_job(j.card)), not why),),
+            tuple(below))
+
+
+class HousesView(_Part):
+    """The extra houses that come with the DLC."""
+
+    _READING, _UNREAD = "save.houses.reading", "save.houses.not_read"
+
+    def __init__(self, pictures: Pictures):
+        super().__init__(pictures)
+        self.list.setAccessibleName(tr("save.houses.list"))
+        self.top_all.setText(tr("save.houses.build_all"))
+        self.top_all.clicked.disconnect()
+        self.top_all.clicked.connect(self._build_all)
+
+    @staticmethod
+    def _read(doc: OpenSave, cancelled: Callable[[], bool]) -> object | None:
+        doc.open_camp(cancelled)
+        return doc if doc.houses is not None and doc.comrades is not None \
+            else None
+
+    def _named(self, key: int) -> bool:
+        of = self._doc.houses
+        return of.has(key) or of.working(key) \
+            or self._doc.journal.is_known(of.houses[key].know)
+
+    def _title(self, key: int) -> tuple[str, str, str]:
+        """What a house is called, its picture, and what the game says of
+        it."""
+        if not self._named(key):
+            return tr("save.houses.unnamed"), "", ""
+        e = self._doc.journal.book.entries.get(
+            self._doc.houses.houses[key].know)
+        return (e.name, e.picture, next(iter(e.levels), "")) if e else (
+            tr("save.comrades.a_place"), "", "")
+
+    def _how(self, key: int) -> str:
+        of = self._doc.houses
+        return tr("save.houses.how_yours" if of.has(key) else
+                  "save.houses.how_new" if of.builds(key) else
+                  "save.houses.how_built" if of.working(key) else
+                  "save.houses.how_can" if not of.why_not(key) else
+                  "save.houses.how_not")
+
+    def _rows(self) -> list[_Row]:
+        of = self._doc.houses
+        rows = []
+        for key in sorted(of.houses, key=lambda k: not self._named(k)):
+            title, picture, _about = self._title(key)
+            mine = of.has(key) or of.builds(key)
+            rows.append(_Row(f"{HO.CARD}{key}", Face(
+                name=title, picture=picture, changed=of.builds(key),
+                unmet=not mine), self._how(key)))
+        self.count.setText(tr("save.houses.count", n=sum(map(
+            of.has, of.houses)), most=len(of.houses)) if rows else "")
+        self.top_all.setVisible(bool(rows))
+        self.top_all.setEnabled(bool(of.open()))
+        return rows
+
+    def _shown(self) -> _Shown | None:
+        if not self._card:
+            return None
+        of, key = self._doc.houses, int(self._card.removeprefix(HO.CARD))
+        title, picture, about = self._title(key)
+        below = [(about, "")] if about else []
+        if of.has(key):
+            return _Shown(title, picture, self._how(key), (), (), tuple(
+                below + [(tr("save.houses.furnish"), "dim")]))
+        on, why = of.builds(key), of.why_not(key)
+        if why:
+            below.append((why, "bad"))
+        below += [(tr("save.houses.about"), "dim"),
+                  (tr("save.houses.castles"), "dim"), (tr(UNTRIED), "dim")]
+        return _Shown(title, picture, self._how(key), (), ((
+            tr("save.houses.undo") if on else tr("save.houses.build"),
+            lambda: self._do(lambda: self._doc.build_house(key, not on)),
+            on or not why),), tuple(below))
+
+    def _build_all(self) -> None:
+        keys = self._doc.houses.open()
+
+        def build() -> None:
+            for key in keys:
+                self._doc.build_house(key)
+        if self._do(build):
+            self.list.setFocus()            # the button is off now
+            self.told.emit(trn("save.houses.told_all", len(keys)))
+
+
+COMRADES, HOUSES = "comrades", "houses"
+#: the parts, in the order of their tabs
+_PARTS = {COMRADES: "save.camp.tab_comrades", H.PETS: "save.camp.tab_pets",
+          H.FARM: "save.camp.tab_farm", H.FISH: "save.camp.tab_fish",
+          H.INSECTS: "save.camp.tab_insects", HOUSES: "save.camp.tab_houses"}
+
+
+class _Animals(MountsView):
+    """The pets, farm animals, fish or insects."""
+
+    _READING, _UNREAD = "save.camp.reading", "save.camp.not_read"
+    _NO_GAME, _LOADING = "save.camp.no_game", "save.camp.loading"
+
+
+class CampView(QWidget):
+    """The parts, one at a time."""
+
+    changed = Signal()
+    said = Signal(str)
+    told = Signal(str)
+    elsewhere = Signal(str)
+
+    def __init__(self, pictures: Pictures, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setStyleSheet(_QSS.replace("PeopleView", "CampView"))
+        self._doc: OpenSave | None = None
+        self._catalog: Catalog | None = None
+        #: another part of the save editor reads the game's files first
+        self.waits = False
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        self._line = QWidget()
+        # the tabs must not keep the window wide
+        self._line.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                 QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(self._line)
+        row.setContentsMargins(10, 4, 10, 4)
+        row.setSpacing(4)
+        self.tabs: dict[str, QPushButton] = {}
+        self._pages = QStackedWidget()
+        self.parts: dict[str, MountsView] = {}
+        for name, text in _PARTS.items():
+            b = QPushButton(tr(text))
+            b.setProperty("part", "tab")
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.setFixedHeight(34)
+            b.setFont(game_font("", 15))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, n=name: self.show_part(n))
+            row.addWidget(b)
+            self.tabs[name] = b
+            v = ComradesView(pictures) if name == COMRADES else \
+                HousesView(pictures) if name == HOUSES else \
+                _Animals(pictures, group=name)
+            v.changed.connect(self.changed)
+            v.said.connect(self.said)
+            v.told.connect(self.told)
+            self._pages.addWidget(v)
+            self.parts[name] = v
+        self.parts[COMRADES].elsewhere.connect(self.elsewhere)
+        row.addStretch(1)
+        col.addWidget(self._line)
+        col.addWidget(self._pages, 1)
+        self.part = COMRADES
+        self.tabs[COMRADES].setChecked(True)
+
+    def sizeHint(self) -> QSize:
+        return QSize(700, 520)
+
+    @property
+    def shown(self) -> MountsView:
+        return self.parts[self.part]
+
+    @property
+    def loading(self) -> Task | None:
+        """The worker, while one reads."""
+        return next(iter(self.all_loading), None)
+
+    @property
+    def all_loading(self) -> list[Task]:
+        """Each part has a worker of its own."""
+        return [t for v in self.parts.values()
+                if (t := v.loading) is not None]
+
+    def show_camp(self, doc: OpenSave | None, catalog: Catalog | None
+                  ) -> None:
+        """A save's camp, or that there is nothing to show."""
+        self._doc, self._catalog = doc, catalog
+        self.show_part(self.part)
+
+    def show_part(self, name: str) -> None:
+        self.part = name
+        self.tabs[name].setChecked(True)
+        self._pages.setCurrentWidget(self.parts[name])
+        self.shown.waits = self.waits or any(
+            v.loading is not None for n, v in self.parts.items() if n != name)
+        self.shown.show_mounts(self._doc, self._catalog)
+
+    def refresh(self) -> None:
+        self.shown.refresh()
+
+    def forget(self) -> None:
+        """Another save is opened."""
+        self._doc = None
+        for v in self.parts.values():
+            v.forget()
+
+    def stop(self, timeout_ms: int = 60000) -> bool:
+        """End the threads; the view is going away."""
+        ok = True
+        for v in self.parts.values():
+            ok &= v.stop(timeout_ms)
+        return ok
+
+    def part_of(self, card: str) -> str:
+        """Which part a change is on, "" when none of these."""
+        if card == H.PLACES:
+            return H.PETS
+        if card.startswith(CR.CARD):
+            return COMRADES
+        if card.startswith(HO.CARD):
+            return HOUSES
+        if card.startswith(H.CARD) and self._mounts() is not None \
+                and (m := self._mounts().mount(card)) is not None \
+                and m.kind.group != H.MOUNTS:
+            return m.kind.group
+        return ""
+
+    def _mounts(self) -> H.MountEdits | None:
+        return self._doc.mounts if self._doc is not None else None
+
+    def go_to(self, card: str) -> None:
+        """Show what a change is on."""
+        if part := self.part_of(card):
+            self.show_part(part)
+            if card != H.PLACES:
+                self.shown.go_to(card)

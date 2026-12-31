@@ -36,6 +36,7 @@ from qfluentwidgets import IndeterminateProgressBar, MessageBox
 
 from cdse.engine import journal_tables as J
 from cdse.engine import quest_edits as E
+from cdse.engine import save_fishing as FI
 from cdse.engine import save_items as I
 from cdse.engine import save_journal as N
 from cdse.engine import save_map as M
@@ -46,6 +47,7 @@ from cdse.engine.save_editor import OpenSave
 from cdse.gui import look
 from cdse.gui.page_texts import Wrapped
 from cdse.gui.pages.alert_view import AlertPage
+from cdse.gui.pages.fish_dialog import FishDialog
 from cdse.gui.pages.journal_board import (
     CARD,
     CATEGORY,
@@ -1618,6 +1620,7 @@ class JournalView(QWidget):
     def _show_tile(self, t: J.Tile) -> tuple[str, bool]:
         """Show a challenge. Says why something can't be done to it, and
         whether something can."""
+        self._pays_title.setText(tr("save.journalui.reward"))
         e, card = self._edits, self._edits.card_of[t.key]
         state, hidden, chosen = e.tile_state(t), self._hidden(t), e.chosen(t)
         self._photo.name = "" if hidden else t.picture
@@ -1712,6 +1715,8 @@ class JournalView(QWidget):
 
     def _show_entry(self, x: J.Entry) -> tuple[str, bool]:
         """The same for a piece of knowledge."""
+        self._pays_title.setText(tr("save.journalui.reward"))
+        self._pays.setText("")
         e, named = self._edits, self._seen(x.key)
         self._photo.name = x.picture if named else ""
         self._title.setText(x.name if named else tr(HIDDEN))
@@ -1741,8 +1746,17 @@ class JournalView(QWidget):
                 tr("save.journalui.comes_with", names=comma_list(with_it))
                 if with_it else "", e.note(x.key)))))
         there = _LINKS.get(x.kind, _MAP if e.is_elsewhere(x.key) else "")
+        if J.MEMORIES in self._groups_of(x.group):
+            there = "save.journalui.to_map_place"
+        elif (size := self._doc.catch(x.key)) is not None and known \
+                and not new:
+            there = "save.fish.change"
+            self._pays_title.setText(tr("save.fish.title"))
+            self._pays.setText("\n".join(filter(None, (
+                tr("save.fish.biggest", n=f"{size / 10:.1f}") if size
+                else tr("save.fish.none"),
+                tr("save.fish.for_show")))))
         self._offer("", tr(there) if there else "")
-        self._pays.setText("")
         return why, new or not known and not why
 
     def _groups_of(self, key: int) -> list[int]:
@@ -1758,7 +1772,14 @@ class JournalView(QWidget):
             return
         _kind, key = self._picked
         if not card:
-            kind = self._edits.book.entries[key].kind
+            entry = self._edits.book.entries[key]
+            if J.MEMORIES in self._groups_of(entry.group):
+                self.elsewhere.emit(f"{M.MEMORIES}{key}")
+                return
+            if self._doc.catch(key) is not None:
+                self._change_catch(entry)
+                return
+            kind = entry.kind
             self.elsewhere.emit({
                 J.SKILL: f"{T.CARD}{key}", J.NEXUS: f"{M.ONE}{key}"}.get(
                 kind, M.AREAS))
@@ -1769,6 +1790,16 @@ class JournalView(QWidget):
             self._set_tile(at, key, e.chosen(e.tile(key)) != at)
         else:
             self._do_it(lambda: e.set(at, not e.is_on(at)))
+
+    def _change_catch(self, x: J.Entry) -> None:
+        """Ask how big the biggest catch of a fish is."""
+        box = FishDialog(x.name, self._doc.catch(x.key),
+                         self._doc.most_of(x.key), self.window())
+        try:
+            if box.exec():
+                self._do_it(lambda: self._doc.set_catch(x.key, box.tenths))
+        finally:
+            box.deleteLater()
 
     def _do_it(self, what: Callable[[], object]) -> bool:
         """Make a change, and say whether it could be made."""
@@ -1788,6 +1819,8 @@ class JournalView(QWidget):
         if e is None or self._art_of is not self._catalog:
             self._goal = card
             return
+        if card.startswith(FI.CARD):
+            card = f"{N.KNOW}{card.removeprefix(FI.CARD)}"
         last = card.rpartition("/")[2]
         key = int(last) if last.isdigit() else 0
         if card == N.CATCH_UP:

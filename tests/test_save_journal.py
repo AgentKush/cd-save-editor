@@ -1652,3 +1652,43 @@ def test_everything_at_once_on_a_real_save(slot, cat, gate, dlc):  # noqa: F811
     assert not j.can_add()
     S.restore(slot, backup)
     assert body(doc).to_bytes() == old.to_bytes()
+
+
+def test_a_memory_that_a_quest_shows():
+    """Only once that quest is finished, also when all else is added."""
+    from cdse.engine import knowledge_rule as K
+    key, of = next(iter(K.MEMORIES.items()))
+    book = J.JournalBook(entries={key: J.Entry(key, "It", kind=J.READ)},
+                         sorted=True)
+    for state in (None, 0, 2):
+        got = early(book, key, {}.get, "", {of: state}.get)
+        assert got.about == K.MEMORY and "scene of a quest" in got.why
+    assert early(book, key, {}.get).why     # nobody can tell
+    assert not early(book, key, {}.get, "", {of: 5}.get).why
+    assert not early(book, key, {}.get, "", {of + 1: 2, of: 5}.get).why
+
+
+def test_a_memory_stays_out_when_all_is_added(make, monkeypatch):
+    from cdse.engine import knowledge_rule as K
+    doc = make()
+    j = doc.journal
+    key = j.can_add()[0]
+    monkeypatch.setitem(K.MEMORIES, key, 1)
+    j = make().journal
+    assert key not in j.can_add() and key not in j.held_back()
+    j.add_all(anyway=True)
+    assert not j.is_new(key)
+
+
+def test_a_memory_goes_with_its_quest(make, monkeypatch):
+    """The quest starts anew after the memory was added."""
+    from cdse.engine import knowledge_rule as K
+    j = make().journal
+    key = j.can_add()[0]
+    monkeypatch.setitem(K.MEMORIES, key, 77)
+    states = {77: 5}
+    monkeypatch.setattr(j, "_quest_now", states.get)
+    j.set(know(key), True)
+    assert not j.settle() and j.is_new(key)
+    states.clear()
+    assert j.settle() == 1 and not j.is_new(key)

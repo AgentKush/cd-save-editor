@@ -5,8 +5,12 @@ storage, horses and other mounts, skills, quests, the map, the journal, people,
 the camp, your looks and more. You can put gear on Kliff, Damiane and Oongka and
 take it off, see what it adds to their stats, load builds from guides, open
 sockets and change the abyss gear in them, dye it, give your mounts levels and
-gear, add new ones, and delete items, also ones that a mod left behind. It is
-meant to help you finish the game to 100 %.
+gear, add new ones, and delete items, also ones that a mod left behind.
+
+The Camp page is about your comrades and what they work on, your pets, farm
+animals, fish and insects, and the houses you can build with the DLC. You can
+also move the time of day on, find Memory Fragments on the map, and set your
+biggest catches. It is all meant to help you finish the game to 100 %.
 
 It is free, made by players, and not connected with Pearl Abyss.
 

@@ -99,6 +99,8 @@ class MapObject:
     #: the names of the level it is in and of its own in there, or ""
     level: str = ""
     alias: str = ""
+    #: the item that picking it up gives, 0 for none
+    item: int = 0
 
 
 def read_objects(data: bytes) -> list[MapObject]:
@@ -146,7 +148,7 @@ def read_objects(data: bytes) -> list[MapObject]:
                     raise ValueError(f"an object is there twice at {at}")
                 seen.add((kind, v[0]))
                 out.append(MapObject(kind, v[0], *v[2:5], v[30], v[29],
-                                     v[27], level, alias))
+                                     v[27], level, alias, v[31]))
     except struct.error as e:
         raise ValueError(f"the data ends early at {at}") from e
     if at != end:
@@ -195,6 +197,8 @@ TRAVEL = (
 )
 _NEXUS = {"AbyssRuins_Field": "ground", "AbyssRuins_AbyssIsland": "sky",
           "AbyssRuins_Field_DLC01": "sea"}
+#: how the types of the Memory Fragments begin
+_MEMORY = "Visione_Chip"
 #: fast travel points that are left alone, and why
 _LEFT_OUT = {
     "AbyssBridge_AbyssIsland": "save.map.left_out_transmitters",
@@ -413,6 +417,9 @@ class MapBook:
     #: knowledge of a place on the map -> the level the map asks for before it
     #: shows the name; areas are places too, and are in here as well
     named: dict[int, int] = field(default_factory=dict)
+    #: where the Memory Fragments are: ``know`` is the memory. They are found
+    #: by their knowledge alone, and nothing here writes them.
+    memories: tuple[Point, ...] = ()
 
     def region_at(self, x: float, y: float) -> str:
         """The name of the region at a pixel of the map, or ""."""
@@ -482,6 +489,7 @@ class _Loader:
         self.gimmicks = self._rows("gimmickinfo")
         self.groups = self._rows("gimmickgroupinfo")
         self.knows = self._rows("knowledgeinfo")
+        self.items = self._rows("iteminfo")
         self.conditions = self._rows("conditioninfo")
         self.missions = self._rows("missioninfo")
         self.quests = self._rows("questinfo")
@@ -518,11 +526,12 @@ class _Loader:
                 r["_bitmapColor"]: self._region_name(r)
                 for r in reversed(self.painted)}, base, dlc,
             tuple(sorted(((n, tr(k)) for k, n in left.items()), reverse=True)),
-            self._looks({p.type for p in points}),
+            self._looks({p.type for p in (*points, *self.memories)}),
             frozenset(r["_bitmapColor"] for r in self.painted
                       if r["_isNonePlayZone"]),
             {k: tuple(sorted(v)) for k, v in self.counts.items()},
-            self.nodes, self.named if lore else {})
+            self.nodes, self.named if lore else {},
+            memories=tuple(self.memories))
 
     def _looks(self, types: Iterable[int]) -> dict[int, tuple[str, str]]:
         """What the game calls the things on the map, and their pictures.
@@ -663,6 +672,7 @@ class _Loader:
         have = {(o.type, o.uuid) for o in base}
         out: list[Point] = []
         left: Counter = Counter()
+        self.memories: list[Point] = []
         kinds: dict[tuple[int, bool], tuple] = {}
         for o, dlc in (*((o, False) for o in base), *(
                 (o, True) for o in more if (o.type, o.uuid) not in have)):
@@ -671,6 +681,11 @@ class _Loader:
             name, kind, apart = kinds[o.type, dlc]
             if name in _LEFT_OUT:
                 left[_LEFT_OUT[name]] += 1
+            if name.startswith(_MEMORY):
+                if know := self._remembers(o, dlc):
+                    self.memories.append(Point(
+                        o.type, o.uuid, o.x, o.y, o.z, "", dlc, know=know))
+                continue
             travel = _NEXUS.get(name, "")
             if not (kind or travel) or not self._listed(o, dlc):
                 continue
@@ -683,6 +698,14 @@ class _Loader:
                              and bool(o.part),
                              self.whole[steps[0]] if steps else 0))
         return tuple(out), left
+
+    def _remembers(self, o: MapObject, dlc: bool) -> int:
+        """The knowledge that a Memory Fragment gives, 0 when it can't be
+        told: that of the item it holds, and for one that a boss leaves that
+        of its gimmick."""
+        it = self._latest(self.items, o.item, ("_knowledgeInfo",), dlc) \
+            if o.item else None
+        return it["_knowledgeInfo"] if it else self._opens(o, dlc)
 
     def _steps(self, o: MapObject) -> tuple[int, ...]:
         """The steps of missions that wait for the level this is in."""

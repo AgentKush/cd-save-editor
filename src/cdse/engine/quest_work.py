@@ -275,9 +275,14 @@ class _Works:
         rows, items, knows, trust = \
             self.load.rows("dropsetinfo"), [], [], []
         more = False
-        r = self.dlc and rows._of(rows.dlc, x["m2"], ("_originalString",)) \
-            or rows._of(rows.base, x["m2"], ("_originalString",))
+        fields = "_originalString", "_list"
+        r = self.dlc and rows._of(rows.dlc, x["m2"], fields) \
+            or rows._of(rows.base, x["m2"], fields)
         text = r["_originalString"] if r else ""
+        if r and not text:
+            # some have nothing but the list, as the one that brings the
+            # first comrades
+            more = bool(r["_list"])
         if isinstance(text, bytes):
             text = text.decode("utf-8", "replace")
         for what, said in _CALL.findall(text):
