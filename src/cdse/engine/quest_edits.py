@@ -51,6 +51,7 @@ from cdse.engine import save_file as F
 from cdse.engine import save_items as I
 from cdse.engine.dlc_gate import DlcAccess
 from cdse.engine.game_data import BadValue
+from cdse.engine.save_gear import NAMES
 from cdse.i18n import tr, trn
 
 if TYPE_CHECKING:
@@ -108,6 +109,7 @@ _QUESTS, _STEPS, _SCENES, _FIGHTS, _NODES = (
     "_questGaugeStateList", "_factionNodeElementSaveDataList")
 #: whom the player played last
 _PEOPLE, _LAST = "MercenaryClanSaveData", "_lastFocusCharacterKey"
+_WITH_HIM = "_mercenaryDataList"
 _WAITS, _RUNS, _GIVEN_UP, _ENDED, _DONE = 1, 2, 3, 4, 5
 #: (kind, size) of everything that is read or written
 _SCHEMA = {
@@ -318,6 +320,8 @@ class QuestEdits:
         #: the character last played, how the scenes are, and which quests
         #: can't be completed or start anew for it: ``quest_guard``
         self._played, self._scenes = G.KLIFF, {}
+        #: who else can be switched to in the game
+        self._others: tuple[int, ...] = ()
         self._away: dict[frozenset[int], dict[int, dict[int, int]]] = {}
         self._away_again: dict[int, bool] = {}
         self._missed: dict[int, Q.Bad] | None = None
@@ -358,6 +362,11 @@ class QuestEdits:
         self._played = next((
             k for b in body.blocks if b.type.name == _PEOPLE
             and b.has(_LAST) and (k := b.int(_LAST))), G.KLIFF)
+        there = {m.int("_characterKey") for b in body.blocks
+                 if b.type.name == _PEOPLE and b.has(_WITH_HIM)
+                 for m in b.list(_WITH_HIM)}
+        self._others = tuple(k for k in NAMES
+                             if k in there and k != self._played)
         self._own = {x.int("_questKey") for x in quests
                      if x.int("_state") == _WAITS
                      and x.int("_delayedFromQuestKey") == x.int("_questKey")}
@@ -520,11 +529,13 @@ class QuestEdits:
     # -- who is played --------------------------------------------------
 
     def _sent_away(self, finish: Iterable[int], again: Collection[int] = (),
-                   tiles: Iterable[int] | None = None) -> dict[int, int]:
+                   tiles: Iterable[int] | None = None, played: int = 0
+                   ) -> dict[int, int]:
         """The scenes for which the game may want another character when it
         loads the save with these changes -> the quest or the challenge that
         starts them. The quests that wait for the game already count too,
-        and the challenges that are to be finished, or only ``tiles``."""
+        and the challenges that are to be finished, or only ``tiles``.
+        ``played`` is who is played, if it were somebody else."""
         works = self.book.works
         quests, steps, scenes = (
             ChainMap(dict.fromkeys(gone), of) if again else of
@@ -543,7 +554,8 @@ class QuestEdits:
         out: dict[int, int] = {}
         for flow in self._flows:
             out |= G.sent_away(flow, quests, steps, scenes, finish, starts,
-                               self._played, self.unloaded.keys(), tiles)
+                               played or self._played,
+                               self.unloaded.keys(), tiles)
         return out
 
     def why_tiles(self, tiles: Iterable[int]) -> str:
@@ -604,26 +616,57 @@ class QuestEdits:
         """What the player does himself instead of completing this one."""
         return tuple(dict.fromkeys((key, self._plays_another(key))))
 
+    def _held_by(self, key: int) -> int:
+        """The quest that runs without Kliff, when that is all that is wrong
+        with completing this one and it can be completed here, or 0."""
+        rules = [f.rules for f in self._flows]
+        if any(r[k].sends_away(self._played)
+               for k in self._stops().get(key, ()) for r in rules if k in r):
+            return 0
+        by = next((r[k].quest for r in rules for k in r
+                   if G.KLIFF in r[k].bans
+                   and self._scenes.get(k) == _RUNS), 0)
+        return 0 if by == key or by in self._stops() else by
+
+    def held(self, key: int) -> str:
+        """That another quest comes first, as somebody else than Kliff is
+        played there, when that is all that is wrong, or ""."""
+        if self._played in NAMES and (by := self._held_by(key)):
+            return tr("save.quests.finish_first", quest=self._name(by),
+                      who=NAMES[self._played])
+        return ""
+
+    def _or_switch(self, key: int) -> str:
+        """That a quest can be completed as somebody else, or ""."""
+        again = frozenset(self.restarting)
+        who = next((k for k in self._others if not self._sent_away(
+            (key,), again, self._tiles(True), k)), 0)
+        return tr("save.quests.or_switch", who=NAMES[who]) if who else ""
+
     def _why_away(self, key: int) -> str:
         """Why a quest can't be completed without another character, or ""."""
         if self.danger:
             return self.danger
         if of := self._plays_another(key):
-            if of == key:
-                return tr("save.quests.play_this")
-            return tr("save.quests.play_next", quest=self._name(of))
+            return self.held(key) or sentences(
+                tr("save.quests.play_this") if of == key else
+                tr("save.quests.play_next", quest=self._name(of)),
+                self._or_switch(key))
         if self.book.quests[key].story and (k := self._first_stop(key)):
             return self._why_behind(k)
         return ""
 
     def _why_behind(self, first: int, now: bool = False) -> str:
+        if held := self.held(first):
+            return held
         n = self._to_play(first)
         # the first of two only starts the other one
         return sentences(
             tr(_STOPS_AT[len(n)][now],
                **dict(zip(("quest", "second"), map(self._name, n)))),
             tr("save.quests.play_there") if len(n) == 1 else
-            tr("save.quests.play_both", quest=self._name(n[1])))
+            tr("save.quests.play_both", quest=self._name(n[1])),
+            self._or_switch(first))
 
     def _is_away_again(self, key: int) -> bool:
         """Whether the game would want another character at the start of a
@@ -987,10 +1030,11 @@ class QuestEdits:
             p, late = Q.fit(self.book, rows, bag, [
                 k for k in todo if k not in away], mine, lambda k, away=away: (
                     k not in away and wanted(k)))
-            bad = set(self._sent_away(p.quests, again).values()) - away
+            # only some together do it
+            bad = self._too_much(p.quests, again, mine) - away
             if not bad:
                 break
-            away |= bad                     # only some together do it
+            away |= bad
         got = tuple(k for k in p.quests if k not in mine)
         few = bool(late) and p.new_things >= bag.numbers
         # all that is left at once, as if the bag had no end
@@ -1010,7 +1054,9 @@ class QuestEdits:
             got, plan=p, slots=max(0, p.slots - slots), space=p.space(bag),
             why=why,
             no_room=len(late), later=later, no_numbers=few,
-            out={k: self._words_for(b) for k, b in p.bad.items()} | {
+            out={k: tr("save.quests.together") for k in away
+                 if k not in p.quests} | {
+                k: self._words_for(b) for k, b in p.bad.items()} | {
                 k: tr("save.quests.too_few_numbers") if few
                 else tr("save.quests.no_room_for_it")
                 for k in late if k not in p.bad},
@@ -1020,6 +1066,23 @@ class QuestEdits:
                  if k in got), 0) if play else 0, again=not past.isdisjoint(
                 self._stops().keys() - set(play)),
             waits=frozenset(late), past=past)
+
+    def _too_much(self, some: Collection[int], again: Collection[int],
+                  mine: Collection[int]) -> set[int]:
+        """Which of these quests to leave out, so that the game doesn't want
+        another character for the rest. Many can go back to Kliff while few
+        start a scene without him, so it is those few."""
+        bad = self._sent_away(some, again)
+        if bad and self._played != G.KLIFF:
+            rules = [f.rules for f in self._flows]
+            few = {of for k, of in self._sent_away(
+                some, again, played=G.KLIFF).items()
+                if any(G.KLIFF in r[k].bans for r in rules if k in r)}
+            if few and few.isdisjoint(mine) and not any(
+                    r[k].sends_away(self._played)
+                    for k in bad for r in rules if k in r):
+                return few
+        return set(bad.values())
 
     @cached_property
     def _story(self) -> tuple[int, ...]:

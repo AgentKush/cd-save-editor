@@ -47,6 +47,37 @@ def test_it_waits_until_nobody_looks(app):
     assert old() is None
 
 
+def test_what_was_looked_at_is_left_out(app):
+    state = Qt.ApplicationState
+    big = [[] for _ in range(1000)]
+    app.applicationStateChanged.emit(state.ApplicationInactive)
+    assert gc.get_freeze_count() > 1000
+    # but not for good: the next save that is opened looks at all of it
+    old = _lost()
+    garbage.keep()
+    app.applicationStateChanged.emit(state.ApplicationInactive)
+    assert old() is not None and big
+    garbage.collect()
+    assert old() is None
+
+
+def test_a_save_that_was_written_goes_when_nobody_looks(app):
+    old = _lost()
+    garbage.left()
+    gc.collect()
+    assert old() is not None
+    app.applicationStateChanged.emit(
+        Qt.ApplicationState.ApplicationInactive)
+    assert old() is None
+    # or after a few of them
+    old = _lost()
+    for _ in range(garbage._MOST - 1):
+        garbage.left()
+        assert old() is not None
+    garbage.left()
+    assert old() is None
+
+
 def test_it_can_be_asked_for(app):
     old = _lost()
     garbage.collect()

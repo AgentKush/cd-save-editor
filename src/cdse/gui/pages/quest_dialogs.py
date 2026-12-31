@@ -532,7 +532,8 @@ class AllDialog(_Ask):
             if got.up_to else ""
         story = [k for k in got.quests if self._work.book.quests[k].story]
         if any(self._work.book.quests[k].story and k not in got.plan.bad
-               and self._work.comes_before(k, got.play[0]) for k in got.out):
+               and self._work.comes_before(k, got.play[0])
+               for k in got.waits):
             # those that come next have no room; the rest is said with them
             if up_to:
                 self._say(f"{up_to} " + (
@@ -547,15 +548,19 @@ class AllDialog(_Ask):
         play = self._names(got.play)
         n = len(got.play)
         # the first of two only starts the other one
-        where = tr("save.journalui.main_other_there") if n == 1 else \
+        held = self._work.held(got.play[0])
+        where = held or (
+            tr("save.journalui.main_other_there") if n == 1 else
             tr("save.journalui.main_other_in",
-               quest=self._names(got.play[1:]))
+               quest=self._names(got.play[1:])))
         self._say(" ".join(filter(None, (
             up_to or ("" if story else tr("save.journalui.main_none")),
             tr("save.journalui.main_comes_to", quests=play)
             if story and not got.up_to else
             trn("save.journalui.main_after_that", n, quests=play),
             where))), "gold")
+        if held:
+            return                          # that says what to do too
         text = trn("save.journalui.main_do_again", got.behind, quests=play)
         if got.again:
             text += " " + tr("save.journalui.main_more_like_this")

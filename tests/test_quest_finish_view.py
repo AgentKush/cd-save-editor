@@ -490,7 +490,7 @@ def test_only_main_quests_that_have_to_be_played(make, answer, scene):  # noqa: 
 def test_main_quests_without_room_before_those_to_play(make, answer):  # noqa: F811
     """What comes next then isn't what has to be played."""
     got = E.Preview((Q.AMBUSH,), out={Q.CAMP: "no room"}, no_room=1,
-                    play=(Q.SIEGE,), behind=1)
+                    waits=frozenset({Q.CAMP}), play=(Q.SIEGE,), behind=1)
 
     def look(box) -> bool:
         D._clear(box._said)

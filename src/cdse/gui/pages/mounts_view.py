@@ -32,6 +32,7 @@ from cdse.engine import game_data as D
 from cdse.engine import save_mounts as H
 from cdse.engine.game_data import Catalog, stoppable
 from cdse.engine.save_editor import OpenSave, SaveProblem
+from cdse.engine.save_gear import NAMES
 from cdse.gui.page_texts import Wrapped
 from cdse.gui.pages.people_canvas import (
     Face,
@@ -148,6 +149,44 @@ class _LevelBox(QFrame):
             tr("save.mounts.at_the_top") if m.level >= top else
             tr("save.mounts.experience", have=f"{m.exp:,}",
                need=f"{need:,}"))
+
+
+class _CallBox(QFrame):
+    """Who a mount comes to: a button for each character that can have it, or
+    one alone for what they share."""
+
+    def __init__(self, view: MountsView, m: H.Mount, why: str):
+        super().__init__()
+        self.setObjectName("peopleBox")
+        col = QVBoxLayout(self)
+        col.setContentsMargins(12, 9, 12, 11)
+        col.setSpacing(6)
+        own = m.kind.kind in H.OWN
+        col.addWidget(view._label(tr(
+            "save.mounts.who_calls" if own else "save.mounts.comes"), 16,
+            "gold"))
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        self.buttons: list[QPushButton] = []
+        whys = []
+        for who in view.edits.callers(m.card):
+            b = view._button(NAMES[who] if own else tr(
+                "save.mounts.main" if m.rider else "save.mounts.call_this"),
+                "tab", 14, 34)
+            b.setCheckable(True)
+            b.setChecked(m.rider == who)
+            no = view.why_not_call(m.card, who)
+            b.setEnabled(not no)
+            whys.append(no)
+            b.clicked.connect(lambda _c=False, w=who: view.call(w))
+            line.addWidget(b)
+            self.buttons.append(b)
+        line.addStretch(1)
+        col.addLayout(line)
+        no = "" if why else next(filter(None, whys), "")
+        col.addWidget(view._label(no or tr(
+            "save.mounts.who_calls_about" if own
+            else "save.mounts.comes_about"), 13, "dim"))
 
 
 class _GearRow(QFrame):
@@ -348,6 +387,7 @@ class MountsView(QWidget):
         self._built: tuple = ()             # what the panel was made for
         self._labels: list[tuple[QLabel, int]] = []
         self.level: _LevelBox | None = None
+        self.calls: _CallBox | None = None
         self.rows: list[_GearRow] = []
         self._build()
         self.portraits.arrived.connect(self._arrived)
@@ -590,6 +630,9 @@ class MountsView(QWidget):
             about = tr(_KINDS[m.kind_name])
             if top > 1:
                 about = tr("save.mounts.row_level", kind=about, n=m.level)
+            if m.rider and m.kind.kind in H.OWN and m.rider in NAMES:
+                about = tr("save.mounts.row_of", about=about,
+                           who=NAMES[m.rider])
             if m.new or m.changed:
                 about = tr("save.mounts.row_new" if m.new else
                            "save.mounts.row_changed", about=about)
@@ -620,7 +663,7 @@ class MountsView(QWidget):
         inner = self._scroll.widget()
         self._labels = [(lb, px) for lb, px in self._labels
                         if not inner.isAncestorOf(lb)]
-        self.level, self.rows = None, []
+        self.level, self.calls, self.rows = None, None, []
 
         def empty(col) -> None:
             while (item := col.takeAt(0)) is not None:
@@ -644,7 +687,8 @@ class MountsView(QWidget):
         m = self.edits.mount(self._card) if self._card else None
         why = self._doc.why_not_mount(self._card) if m else self.edits.note
         state = id(self.edits), m, why, m and [
-            self.where_to(m.card, s) for s in sorted(m.kind.slots)]
+            self.where_to(m.card, s) for s in sorted(m.kind.slots)], m and [
+            self.why_not_call(m.card, w) for w in self.edits.callers(m.card)]
         if state == self._built:
             return
         bar = self._scroll.verticalScrollBar()
@@ -657,6 +701,8 @@ class MountsView(QWidget):
                       if had in r.buttons), None)
         number = self.level.buttons.index(had) if self.level is not None \
             and had in self.level.buttons else None
+        call = self.calls.buttons.index(had) if self.calls is not None \
+            and had in self.calls.buttons else None
         self._built = state
         self._clear()
         col = self._col
@@ -681,8 +727,6 @@ class MountsView(QWidget):
         words.addWidget(self._label(tr(_KINDS[m.kind_name]), 14, "gold"))
         words.addWidget(self._label(tr(
             "save.mounts.health", n=f"{m.health:,}"), 14))
-        if m.main:
-            words.addWidget(self._label(tr("save.mounts.main"), 13, "dim"))
         if m.new:
             words.addWidget(self._label(tr("save.mounts.is_new"), 13,
                                         "good"))
@@ -700,6 +744,8 @@ class MountsView(QWidget):
             self.level = _LevelBox(self, m)
             self.level.show_level(m, why)
             col.addWidget(self.level)
+        self.calls = _CallBox(self, m, why)
+        col.addWidget(self.calls)
         names = _SLOTS.get(m.kind_name, ())
         slots = [s for s in sorted(m.kind.slots) if s in m.gear
                  or self.edits.fits(m.card, s)
@@ -721,6 +767,8 @@ class MountsView(QWidget):
         put_in_tab_order(self)
         if number is not None and self.level is not None:
             self.level.buttons[number].setFocus()
+        elif call is not None and call < len(self.calls.buttons):
+            self.calls.buttons[call].setFocus()
         elif focus is not None:
             for r in self.rows:
                 if r.slot == focus[0] and r.buttons:
@@ -735,6 +783,14 @@ class MountsView(QWidget):
 
     def set_level(self, n: int) -> None:
         self._do(lambda: self.edits.set_level(self._card, n))
+
+    def why_not_call(self, card: str, who: int) -> str:
+        return self._doc.why_not_call(card, who)
+
+    def call(self, who: int) -> None:
+        """Have the mount come when this character calls."""
+        self._built = ()                    # the button shows it already
+        self._do(lambda: self._doc.set_mount_rider(self._card, who))
 
     def _level_all(self) -> None:
         got: list[int] = []

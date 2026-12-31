@@ -333,6 +333,8 @@ class Place:
         return ROUND if self.round else SQUARE
 
 
+#: what the game has above the stats of a character
+HELMET = "icon_common_emptyslot_armor_helmet"
 #: the size of the field, and of the slots in it
 FIELD, ROUND, SQUARE = (404, 388), 86, 60
 #: the slot of the arrows, which isn't worn: it shows a stack in the bag

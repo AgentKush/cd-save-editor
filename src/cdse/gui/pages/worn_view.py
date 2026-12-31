@@ -322,7 +322,7 @@ class WornView(QWidget):
         col.addWidget(self._top)
         self.ring = _Ring(art, pictures)
         self._area = _Area(self.ring)
-        self.stats = StatsView()
+        self.stats = StatsView(art)
         self._sides = QStackedWidget()
         self._sides.addWidget(self._area)
         self._sides.addWidget(self.stats)

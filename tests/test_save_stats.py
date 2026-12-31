@@ -14,6 +14,7 @@ from cdse.engine import save_builds as V
 from cdse.engine import save_editor as S
 from cdse.engine import save_stats as Z
 from cdse.gui.pages.build_dialog import _TEXTS, BuildDialog
+from cdse.gui.pages.slot_art import SlotArt
 from cdse.gui.pages.stats_view import PieceStats, told
 from tests import save_editor_synthetic as Y
 from tests.test_save_editor_bag_look import (  # noqa: F401 - fixtures
@@ -79,6 +80,9 @@ class FakeBook(Z.Book):
         return {"_maxLevel": 15, "_buffDataList": (),
                 "_buffLevelCalculateType": 2 if key == FOOD else 1}
 
+    def body(self, who, level):
+        return {}
+
     def _effects(self, held):
         return (f"effect {b} {n}" for (b, _s), n in held.buffs.items()
                 if b not in Z.RESISTANCES)
@@ -99,20 +103,32 @@ def test_each_weapon_counts_by_itself():
     assert held[SHIELD] == {Z.GUARD: 9}
     always = of(got.always)
     # their defense counts whatever is in the hand, and levels end somewhere
-    assert always[Z.DEFENSE] == 15 and Z.ATTACK not in always
+    assert always[Z.DEFENSE] == 15 and always[Z.ATTACK] == 3
     assert always[Z.SPEED] == 15 and always[Z.CRITICAL] == 1
     assert always[Z.RESISTANCES[FIRE]] == 15
     # of some effects only the highest level counts
     assert got.effects == (f"effect {FOOD} 3",)
 
 
-def test_without_a_weapon_the_attack_is_said_too():
-    got = Z.sheet(FakeBook(), [Z.Piece(RING, 2, 10)])
-    assert not got.held and of(got.always)[Z.ATTACK] == 5
-    # and it is known with one, to compare the two
+def test_the_attack_without_a_weapon_is_said_too():
+    # also with one, as on the game's own screen
     for more in ([], [Z.Piece(SWORD, 0, 0)]):
         got = Z.sheet(FakeBook(), [Z.Piece(RING, 2, 10), *more])
-        assert of(got.attack) == {Z.ATTACK: 5}
+        assert len(got.held) == len(more)
+        assert of(got.always)[Z.ATTACK] == 5
+        assert Z.HEALTH not in of(got.always)
+
+
+def test_what_the_character_has_is_added():
+    body = {Z.HEALTH: 300_000, Z.ATTACK: 5_000}
+    got = Z.sheet(FakeBook(), [Z.Piece(RING, 0, 10), Z.Piece(SWORD, 0, 0)],
+                  body)
+    always = of(got.always)
+    assert [s.key for s in got.always][:3] == [
+        Z.HEALTH, Z.ATTACK, Z.DEFENSE]
+    assert always[Z.HEALTH] == 300 and always[Z.ATTACK] == 8
+    assert of(got.held[0].stats)[Z.ATTACK] == 38
+    assert body == {Z.HEALTH: 300_000, Z.ATTACK: 5_000}
 
 
 def test_a_gear_without_a_sentence_is_named():
@@ -173,6 +189,42 @@ def test_the_stats_follow_the_changes(page, book):  # noqa: F811
     assert not p._worn.on_stats and not p._worn._area.isHidden()
 
 
+def test_the_rows_follow_the_width_after_a_change(page, book):  # noqa: F811
+    p = page()
+    p._worn.stats_tab.click()
+    wait(lambda: p._worn.stats.sheet is not None)
+    view = p._worn.stats
+    for n in (1, 2):
+        p._doc.set("worn/0", S.REFINE, p._doc.item("worn/0").refine + 1)
+        p._after_edit()
+        rows = [r for r in view.rows if r.tall is not None]
+        assert len(view.rows) == len(set(view.rows)) and rows
+        m = view._col.contentsMargins()
+        room = view.viewport().width() - m.left() - m.right()
+        assert {r.tall for r in rows} == {
+            any(r.wide > room for r in view.rows)}, n
+    for width in (200, 2000, 200):
+        view.resize(width, 400)
+        assert {r.tall for r in rows} == {width == 200}
+
+
+def test_a_weapon_in_an_empty_hand(page, book):  # noqa: F811
+    """It is compared with what the rest gave before."""
+    p = page()
+    p._worn.stats_tab.click()
+    wait(lambda: p._worn.stats.sheet is not None)
+    view = p._worn.stats
+    view._base = [x for x in view._base if x.key != Y.SWORD]
+    view._now = None
+    view.show_worn()
+    now = next(h for h in view.sheet.held if h.piece.key == Y.SWORD)
+    was = Z.sheet(book, view._base, {})
+    level = of(now.stats)[Z.CRITICAL]
+    more = level - of(was.always)[Z.CRITICAL]
+    line = [x for x in view.lines if x.startswith(f"stat {Z.CRITICAL}:")][-1]
+    assert f"(+{more:g})" in line
+
+
 def test_what_is_chosen_says_what_it_gives(page, book):  # noqa: F811
     p = page()
     p._go_to("worn/0")
@@ -204,7 +256,7 @@ def test_what_is_in_the_sockets_is_told_too():
     mine, was, held = told(FakeBook(), it)
     assert mine == was and [name for name, _own in held] == [
         f"thing {GEM}", "thing 99"]
-    w = PieceStats()
+    w = PieceStats(SlotArt())
     w.tell((mine, was, held))
     assert w.lines == [
         f"stat {Z.ATTACK}: 5", f"stat {Z.CRITICAL}: Lv 1 (+1%)",
@@ -213,7 +265,7 @@ def test_what_is_in_the_sockets_is_told_too():
     # what a lower refine level takes away is said too
     lost = Z.Stat(Z.CRITICAL, "Critical", 5, 2, 15)
     w.tell((Z.Own(), Z.Own((lost,), ("Warm",)), ()))
-    assert w.lines == ["Critical: 0 (\u22122)", "\u2212 Warm"]
+    assert w.lines == ["Critical: Lv 0 (\u22122)", "\u2212 Warm"]
     assert told(None, it) is None
     assert told(FakeBook(), S.SavedItem("bag/0", 99, "Oats", 1, 0)) is None
 
@@ -276,6 +328,59 @@ def test_as_players_publish_them(cat):  # noqa: F811
     got = Z.sheet(book, [Z.Piece(1000276, 10, 16), Z.Piece(8509, 10, 7)])
     assert of(got.always)[Z.RESISTANCES[FIRE]] == 5
     assert got.effects == ("Health: +0.4 every 1 sec",)
+
+
+def test_long_names_go_above_the_steps(qapp):
+    """In a narrow column the level is still there."""
+    name = "Bewegungsgeschwindigkeit"
+    own = Z.Own((Z.Stat(1, "Tempo", 8, 8, 15), Z.Stat(2, name, 4, 4, 15),
+                 Z.Stat(3, "Angriff", 10)))
+    v = PieceStats(SlotArt())
+    v.tell((own, Z.Own(), ()))
+    v.setMaximumWidth(9999)                 # a test has another font
+    wide, least = (max(getattr(r, k) for r in v.rows)
+                   for k in ("wide", "_least"))
+    assert least < wide - 100
+    for width, tall in ((least, True), (wide, False), (least, True)):
+        v.resize(width, 400)
+        qapp.processEvents()
+        assert [r.tall for r in v.rows] == [tall, tall, None]
+        assert v.layout().minimumSize().width() <= least
+        for r in v.rows[:2]:
+            assert r.x() + r._steps.geometry().right() < width
+            assert r._steps.width() >= r._steps.sizeHint().width()
+
+
+def test_a_level_above_the_highest(cat):  # noqa: F811
+    book = Z.load(cat)
+    top = book.body(1, lambda _k: 18)
+    assert book.body(1, lambda _k: 19)[Z.ATTACK] == top[Z.ATTACK]
+    assert book.body(1, lambda _k: 99)[Z.HEALTH] == \
+        max(book.body(1, lambda _k, n=n: n)[Z.HEALTH] for n in range(30))
+
+    def broken(know):
+        if know == Z.VITALS[1][Z.HEALTH]:
+            raise ValueError
+        return 1
+    got = book.body(1, broken)
+    assert Z.HEALTH not in got and {Z.STAMINA, Z.ATTACK} <= got.keys()
+
+
+def test_what_each_character_has(cat):  # noqa: F811
+    book = Z.load(cat)
+    # as the game's own screen has it with all levels learned
+    all_ = {Z.HEALTH: 18, Z.STAMINA: 14, Z.SPIRIT: 12}
+    for who, knows in Z.VITALS.items():
+        most = {k: all_[stat] for stat, k in knows.items()}
+        assert book.body(who, most.get) == {
+            Z.HEALTH: 1650_000, Z.STAMINA: 400_000, Z.SPIRIT: 150_000,
+            Z.ATTACK: 5_000}
+        assert book.body(who, lambda _k: 0) == {
+            Z.HEALTH: 300_000, Z.STAMINA: 120_000, Z.SPIRIT: 30_000,
+            Z.ATTACK: 5_000}
+        assert book.body(who, None) == {Z.ATTACK: 5_000}
+    assert book.body(99, None) == {}
+    assert all(map(book.name, (Z.HEALTH, Z.STAMINA, Z.SPIRIT)))
 
 
 def test_every_thing_worn_can_be_read(cat):  # noqa: F811

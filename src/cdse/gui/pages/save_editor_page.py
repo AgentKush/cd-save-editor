@@ -1109,6 +1109,7 @@ class SaveEditorPage(QWidget):
         self._show_doc(why)
         self.show_kind(MONEY)
         self._after_edit()
+        garbage.left()                      # the save that was open
 
     def _show_doc(self, why: str) -> None:
         """The page of the open save, with what to know about it."""
@@ -2434,7 +2435,6 @@ class SaveEditorPage(QWidget):
                    if (t := v.loading) is not None and t not in names}
         waits = [t.over for t in (*reading.values(), *names)]
         text = tr("save.page.saving")
-        garbage.collect()
 
         def work(task: Task) -> tuple[S.OpenSave, S.Backup]:
             # not two at the game's files
@@ -2470,6 +2470,7 @@ class SaveEditorPage(QWidget):
                   if (at := self._at[kind]) not in (None, MONEY_ROW)}
         self._map.saved(self._doc)
         self._doc, _backup = task.result
+        garbage.left()                      # the save before
         self._put_back = None
         for kind, at in places.items():     # places move up for a new item
             card = self._doc.in_slot(*at) if at is not None and (

@@ -5,9 +5,11 @@ and on real saves with the game's own tables (skipped without
 """
 from __future__ import annotations
 
+import gc
 import os
 import threading
 import time
+import weakref
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -16,10 +18,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from cdse import i18n
-from cdse.engine import dlc_gate
+from cdse import garbage, i18n
+from cdse.engine import dlc_gate, save_stats
 from cdse.engine import game_data as D
 from cdse.engine import journal_tables as J
 from cdse.engine import map_tables as MT
@@ -886,3 +889,26 @@ def test_every_part_of_a_real_save(slot, cat, gate):  # noqa: F811
     running = {k for k, x in (done.map._steps or {}).items() if x == 2}
     for k, steps in done.map.book.counts.items():
         assert not running & set(steps) or (k in after) == (k in before)
+
+
+@pytest.mark.parametrize("part", ["map", "people", "journal"])
+def test_the_save_before_goes(page, part, monkeypatch):
+    """When another one is opened, and the player leaves the window."""
+    # an error that is logged stays with the test, and its frames with it
+    monkeypatch.setattr(save_stats, "load", lambda _catalog: None)
+    p = page()
+    show(p, part)
+    before = weakref.ref(p._doc)
+    p.find_saves()
+    wait(lambda: not p._tasks)
+    often = gc.get_threshold()
+    gc.set_threshold(0)
+    try:
+        open_one(p, 1)
+        # what the event loop of the app does by itself
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        garbage.collect()
+        assert before() is None
+    finally:
+        gc.unfreeze()
+        gc.set_threshold(*often)

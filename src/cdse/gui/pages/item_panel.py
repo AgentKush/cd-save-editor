@@ -152,7 +152,7 @@ class ItemPanel(RecordEditor):
             col = self._page.layout()
             col.removeItem(self._notes)
             self._notes.setContentsMargins(0, 8, 0, 0)
-            self.stats = PieceStats()
+            self.stats = PieceStats(self._art)
             col.insertWidget(col.count() - 1, self.stats)
             col.insertLayout(col.count() - 1, self._notes)
 

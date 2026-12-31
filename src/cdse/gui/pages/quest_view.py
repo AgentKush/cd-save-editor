@@ -385,6 +385,7 @@ class QuestPage(QWidget):
         self._last, self._region, self._text = {}, "", ""
         self._full = set()
         self.tree.show_nodes((), L.Places())    # or it stays where it was
+        self._quests = None                     # nor does the save stay
 
     @property
     def _place(self) -> object:

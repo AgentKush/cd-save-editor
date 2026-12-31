@@ -314,15 +314,18 @@ def test_a_quest_the_player_has_not_met_is_not_named(make):
     assert m.choice(GROUND).held == ((1, unmet),) and m.for_quest(unmet)
     m = make(quests={P.QUEST: 2}).map
     m.book.holds[P.HELD] = (M.Hold("needed by the quest Again", again=8),)
+    m._plans.clear()                        # they were read ahead
     assert m.choice(GROUND).held == ((1, unmet),)
     m = make(quests={8: 5}).map
     m.book.holds[P.HELD] = (M.Hold("needed by the quest Again", again=8),)
+    m._plans.clear()                        # they were read ahead
     assert m.choice(GROUND).held == ((1, "needed by the quest Again"),)
 
 
 def test_a_quest_that_comes_again_always_holds(make):
     doc = make(quests={P.QUEST: 5})
     doc.map.book.holds[P.HELD] = (M.Hold("needed"),)
+    doc.map._plans.clear()
     assert doc.map.choice(GROUND).held == ((1, "needed"),)
     assert make(leave_out=W._QUESTS).map.choice(GROUND).adds == 1
 

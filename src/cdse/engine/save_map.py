@@ -296,6 +296,12 @@ class MapEdits:
         if again != self._again:
             self._again, self._plans, self._givers = again, {}, None
 
+    def read_ahead(self) -> None:
+        """Work out all the choices, which takes a moment."""
+        for card in CHOICES:
+            if card != FOG:
+                self._plan(card)
+
     def _closed(self, part: str) -> str:
         """Why a part of the save can't be changed, or ""."""
         return tr(self._shut[part]) if part in self._shut else ""

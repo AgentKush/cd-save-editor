@@ -906,6 +906,8 @@ class Skills:
         #: why what comes with the DLC can't be changed, or ""
         self.dlc_why = dlc_why
         self._was = _State()
+        #: whether the levels of the save are known
+        self.were_read = False
         #: the save says how skills learned without Abyss Links are kept
         self._can_come = _check_types(body, _CAME_SCHEMA)
         #: the skills a step of a quest still waits for
@@ -937,9 +939,11 @@ class Skills:
                 self._was = _State(
                     {x.int("_key"): (x.int("_level", 0), 0)
                      for x in blocks[0].list(_LIST)})
+                self.were_read = True
                 self.note = _TOO_OLD
                 return
             self._was = _read_state(blocks[0])
+            self.were_read = True
         except (F.UnknownSave, LookupError, AttributeError, TypeError) as e:
             logger.info("skill tree: a save's skills not read: %s", e)
             self.note = "save.map.skills_unknown_way"

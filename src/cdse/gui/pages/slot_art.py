@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QWidget
 
 from cdse.engine import game_data as D
 from cdse.engine import save_look as K
+from cdse.engine import save_stats as Z
 from cdse.engine.game_pictures import GamePictures
 from cdse.gui import look
 from cdse.gui.pages.widgets import (
@@ -48,6 +49,16 @@ _SOCKET = "cd_slot_bg_small_abyssgear_socket"
 RING = "cd_decoline_06"
 LINES = "cd_common_decoline_pattern_diagonal_01_alpha"
 HALF = "cd_common_bg_circle_half_01"
+#: on the slot of the other hand, for a weapon that takes both
+LINK = "common_icon_chain"
+#: the sign of each stat on the game's own screen
+STATS = {k: f"cd_icon_ability_{name}" for k, name in (
+    (Z.HEALTH, "vitality"), (Z.STAMINA, "stamina"), (Z.SPIRIT, "mana"),
+    (Z.ATTACK, "offense"), (Z.DEFENSE, "defense"), (Z.GUARD, "defense"),
+    (Z.CRITICAL, "criticalrate"), (Z.ATTACK_SPEED, "attackspeed"),
+    (Z.SPEED, "speed"),
+    *zip(Z.RESISTANCES.values(), ("fire", "ice", "electric"),
+         strict=True))}
 #: what lies behind the picture in the details, by the colour of its slot
 BACKINGS = {K.PLAIN: "cd_ink_tooltip_bg_item_normal_00",
             K.TRADE: "cd_ink_tooltip_bg_item_trade_00",
@@ -78,7 +89,7 @@ def _names() -> tuple[str, ...]:
     """All that is read ahead. Few enough to be there after a moment."""
     return tuple(dict.fromkeys((
         _SQUARE, _WORN, _ROUND, _STRIPES, _STRIPES_END, _NEW, _UNREAD,
-        _SOCKET, RING, LINES, HALF,
+        _SOCKET, RING, LINES, HALF, LINK, *STATS.values(),
         *BACKINGS.values(), *K.sprites())))
 
 
@@ -426,18 +437,24 @@ class SlotArt(QObject):
 
     def other_hand(self, p: QPainter, r: QRectF, place: K.Place,
                    shown: K.Shown, pictures: Pictures, item: int) -> None:
-        """The slot of the other hand, for what takes both: it again, but
-        fainter and without its numbers."""
+        """The slot of the other hand, for what takes both: it again with
+        the game's sign of a chain, and without its numbers."""
         self.ground(p, r, shown.colour, "round" if place.round else "square")
         edge = 8 * r.width() / place.side if place.round else 1
         inside = r.adjusted(edge, edge, -edge, -edge)
+        there = LINK in self._images
         was = p.opacity()
-        p.setOpacity(was * .55)
+        p.setOpacity(was * (1 if there else .55))
         if (pic := pictures.get(item)) is not None:
             self.picture(p, pic, inside)
         else:
             self.stand_in(p, place.sprite or shown.stand_in, inside)
         p.setOpacity(was)
+        if there:
+            side = .27 * r.width()
+            self.sprite(p, LINK, QRectF(r.right() - 1.25 * side,
+                                        r.bottom() - 1.15 * side,
+                                        side, side), TEXT)
 
     def _sockets(self, p: QPainter, r: QRectF, k: float,
                  held: tuple[int, ...], pictures: Pictures) -> None:

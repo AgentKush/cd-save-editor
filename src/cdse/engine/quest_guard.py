@@ -28,6 +28,10 @@ scene could *start* at all. Every condition on the way is taken as met. In
 the tables of 2.07.03 20 of 54,830 scenes are like that, all in four main
 quests. Without one of them running nobody but Kliff is wanted, whatever else
 the game does.
+
+A game that is saved as Damiane or Oongka doesn't have to change for a scene
+that wants them, so for that one nothing is refused. It stays so up to the
+next scene that wants somebody else again.
 """
 from __future__ import annotations
 
@@ -60,12 +64,17 @@ class Rule:
     leads: bool = False
 
     def sends_away(self, played: int) -> bool:
-        """Whether the game could want another one than Kliff for it."""
-        return KLIFF in self.bans \
-            or bool(self.players) and (
+        """Whether the game could want another one than Kliff for it and than
+        ``played``, who is played already."""
+        return {KLIFF, played} <= {*self.bans} \
+            or bool(self.players) and played not in self.players and (
                 KLIFF not in self.players
-                or self.leads and played not in self.players
-                and self.players[0] != KLIFF)
+                or self.leads and self.players[0] != KLIFF)
+
+    def goes_back(self, played: int) -> bool:
+        """Whether the game changes from ``played`` to Kliff for it."""
+        return played in self.bans or self.leads \
+            and self.players[:1] == (KLIFF,) and played not in self.players
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +130,9 @@ def sent_away(flow: Flow, quests: Mapping[int, int | None],
               restart: Iterable[int] = (), played: int = KLIFF,
               undone: Collection[int] = (), tiles: Iterable[int] = ()
               ) -> dict[int, int]:
-    """The scenes for which the game may want somebody else than Kliff when
-    it loads a save in which the quests ``finish`` are completed and
+    """The scenes for which the game may want somebody else than Kliff or
+    ``played`` when it loads a save in which the quests ``finish`` are
+    completed and
     ``restart`` start anew -> the one of these it comes from. The states are
     those of the save without the rows of the quests that start anew;
     ``undone`` are steps that are finished there and that the game hasn't
@@ -131,6 +141,21 @@ def sent_away(flow: Flow, quests: Mapping[int, int | None],
     found: dict[int, int] = {}
     seen: set[tuple[str, int]] = set()
     todo: list[tuple[str, int]] = []
+    #: the scenes for which the game goes back to Kliff, and those without
+    #: him: each is well, but not both together
+    back: dict[int, int] = {}
+    no_kliff: dict[int, int] = {}
+    runs = [r for k, r in flow.rules.items()
+            if scenes.get(k) not in (None, 0, _ENDED, _DONE)]
+
+    def meet(scene: int, cause: int) -> None:
+        rule = flow.rules[scene]
+        if rule.sends_away(played):
+            found.setdefault(scene, cause)
+        elif rule.goes_back(played):
+            back.setdefault(scene, cause)
+        elif KLIFF in rule.bans:
+            no_kliff.setdefault(scene, cause)
 
     def go(what: str, keys: Iterable[int]) -> None:
         for k in keys:
@@ -153,9 +178,8 @@ def sent_away(flow: Flow, quests: Mapping[int, int | None],
                 # ended, the game still starts those that belong to it
                 if scenes.get(key) != _DONE:
                     for k in flow.scenes.get(key, ()):
-                        if scenes.get(k) not in (_ENDED, _DONE) \
-                                and flow.rules[k].sends_away(played):
-                            found.setdefault(k, cause)
+                        if scenes.get(k) not in (_ENDED, _DONE):
+                            meet(k, cause)
             elif what == "quest":
                 if quests.get(key) == _DONE:
                     go("quest over", (key,))
@@ -186,9 +210,9 @@ def sent_away(flow: Flow, quests: Mapping[int, int | None],
     finish = list(finish)
     for q in finish:
         # what runs already, though the quest ends now
-        found |= {k: q for k in flow.of.get(q, ())
-                  if scenes.get(k) not in (None, 0, _ENDED, _DONE)
-                  and flow.rules[k].sends_away(played)}
+        for k in flow.of.get(q, ()):
+            if scenes.get(k) not in (None, 0, _ENDED, _DONE):
+                meet(k, q)
         for s in flow.all_of.get(q, ()):
             goals = flow.goals_of.get(s, ())
             if steps.get(s) != _DONE or s in undone or any(
@@ -204,6 +228,10 @@ def sent_away(flow: Flow, quests: Mapping[int, int | None],
     for q in restart:
         go("quest", (q,))
         run(q)
+    if no_kliff or any(KLIFF in r.bans for r in runs):
+        found = back | found
+    if any(r.goes_back(played) for r in runs):
+        found = no_kliff | found
     return found
 
 
@@ -270,7 +298,8 @@ def read_flow(quests: Mapping[int, dict], missions: Mapping[int, dict],
                 or tuple(quests[quest]["_startPlayerList"]
                          if quest in quests else ())
         rule = Rule(quest, players, bans, leads)
-        if bans or players and players != (KLIFF,):
+        # one for Kliff alone only matters where the game changes to him
+        if bans or players and (leads or players != (KLIFF,)):
             rules[k] = rule
     flow = Flow(rules)
     # scenes that belong together start together

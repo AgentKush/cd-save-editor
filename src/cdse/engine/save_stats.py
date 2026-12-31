@@ -11,8 +11,13 @@ own sentence for it is in ``patterndescriptioninfo``.
 A weapon's attack only counts while it is in the hand, and that of gloves and
 boots for punches and kicks: ``equiptypeinfo`` lists which stats that is so
 for. The game's own screen has a line for each of them too. Levels of the same
-thing add up to the highest there is. What the character has without gear,
-food and the grindstone are not in any of this.
+thing add up to the highest there is. Food and the grindstone are not in any
+of this.
+
+What the character has without gear is in ``characterinfo``, in the order that
+``statusgroupinfo`` lists the stats, and each level of the skills Health,
+Stamina and Spirit adds to it. That gives what the game's own screen shows:
+1650, 400 and 150 with all levels, and an attack of 5 without a weapon.
 """
 from __future__ import annotations
 
@@ -21,18 +26,25 @@ import struct
 import threading
 import weakref
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from cdse.engine import save_items as I
 from cdse.engine.game_data import Catalog, LoadCancelled, MakerError
+from cdse.engine.save_gear import DAMIANE, KLIFF, OONGKA
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ATTACK", "DEFENSE", "GUARD", "LEVELS", "RESISTANCES", "Book",
-           "Held", "Own", "Piece", "Sheet", "Stat", "load", "own", "sheet"]
+__all__ = ["ATTACK", "DEFENSE", "GUARD", "HEALTH", "LEVELS", "RESISTANCES",
+           "SPIRIT", "STAMINA", "VITALS", "Book", "Held", "Own", "Piece",
+           "Sheet", "Stat", "load", "own", "sheet"]
 
+HEALTH, STAMINA, SPIRIT = 1000000, 1000026, 1000027
+#: the knowledge of the skill that raises each of them, for each character
+VITALS = {KLIFF: {HEALTH: 1005841, STAMINA: 1005840, SPIRIT: 1005839},
+          DAMIANE: {HEALTH: 1005844, STAMINA: 1005843, SPIRIT: 1005842},
+          OONGKA: {HEALTH: 1005847, STAMINA: 1005846, SPIRIT: 1005845}}
 ATTACK, DEFENSE, GUARD = 1000002, 1000003, 1000043
 CRITICAL, ATTACK_SPEED, SPEED = 1000007, 1000010, 1000011
 #: The stats with levels, as the game's own screen has them. The resistances
@@ -47,6 +59,8 @@ _SHIELD = 1
 _LINK, _OVER_TIME, _WHOLE = 79, 5, 104
 _AMOUNTS, _SHARES = {3, 12}, {2, 105, 115}
 _LISTED = 103
+#: more health, in 256ths of a thousandth, and more of another stat
+_MORE_HEALTH, _MORE = 6, 19
 
 
 @dataclass(frozen=True)
@@ -83,14 +97,12 @@ class Held:
 class Sheet:
     """All that the gear gives."""
 
-    #: what counts whatever is in the hand
+    #: what counts whatever is in the hand. The attack is the one without a
+    #: weapon, as on the game's own screen.
     always: tuple[Stat, ...] = ()
     held: tuple[Held, ...] = ()
     #: what else it does, in the game's words
     effects: tuple[str, ...] = ()
-    #: the attack without a weapon, which ``always`` only has when nothing is
-    #: in the hand
-    attack: tuple[Stat, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -175,6 +187,7 @@ class Book:
         self._buffs: dict[int, dict] = {}
         self._said: dict[int, str] = {}
         self._in_hand: dict[int, frozenset[int]] = {}
+        self._bodies: dict[int, dict[int, int]] = {}
         #: the game's name of a stat -> what players read
         self._names = {
             f"{kind}:{name}": said
@@ -240,6 +253,66 @@ class Book:
                       if kind in _AMOUNTS), 0.)
         key = RESISTANCES[buff]
         return Stat(key, self.name(key), worth, level, most)
+
+    # -- a character ----------------------------------------------------
+
+    def body(self, who: int, level: Callable[[int], int] | None
+             ) -> dict[int, int]:
+        """What a character has without gear, in thousandths. ``level`` says
+        how far a skill is learned; without it only the attack is known."""
+        wrong = (MakerError, LookupError, TypeError, ValueError, struct.error)
+        if who not in self._bodies:
+            try:
+                self._bodies[who] = self._bare(who)
+            except wrong as e:
+                logger.info("stats of character %d not read: %s", who, e)
+                self._bodies[who] = {}
+        out = dict(self._bodies[who])
+        for stat, know in VITALS.get(who, {}).items():
+            if stat not in out:
+                continue
+            bare = out.pop(stat)
+            if level is not None:
+                try:
+                    out[stat] = bare + self._learned(
+                        know, level(know)).get(stat, 0)
+                except wrong as e:
+                    logger.info("stat %d of character %d not read: %s", stat,
+                                who, e)
+        return out
+
+    def _bare(self, who: int) -> dict[int, int]:
+        r = self._fields("characterinfo", who, "_characterLevelDataList",
+                         "_statusGroupInfo")
+        first = _whole(r["_characterLevelDataList"])[0]
+        group = self._fields("statusgroupinfo", _whole(r["_statusGroupInfo"]),
+                             "_regenerateStatusInfoList", "_statusInfoList")
+        # the highest and what it begins with; the others begin with the last
+        flows = {k: struct.unpack_from("<q", x)[0] for k, x in zip(
+            group["_regenerateStatusInfoList"], first["m4"], strict=True)}
+        fixed = {k: struct.unpack_from("<3q", x)[2] for k, x in zip(
+            group["_statusInfoList"], first["m3"], strict=True)}
+        return {ATTACK: fixed[ATTACK],
+                **{k: flows[k] for k in (HEALTH, STAMINA, SPIRIT)}}
+
+    def _learned(self, know: int, level: int) -> dict[int, int]:
+        """What this level of a skill adds."""
+        if level < 1:
+            return {}
+        skill = self._fields("knowledgeinfo", know, "_skillInfo")["_skillInfo"]
+        rows = self._fields("skill", skill, "_buffLevelList")["_buffLevelList"]
+        out: Counter = Counter()
+        for kind, _s, _t, link in _parts(
+                _whole(rows[min(level, len(rows)) - 1])):
+            if kind != _LINK:
+                continue
+            for kind_, _s, _t, value in self._at(*_link(link)):
+                if kind_ == _MORE_HEALTH:
+                    out[HEALTH] += struct.unpack_from("<q", value)[0] // 256
+                elif kind_ == _MORE:
+                    key, raw = struct.unpack_from("<Iq", value)
+                    out[key] += raw
+        return out
 
     # -- effects --------------------------------------------------------
 
@@ -410,7 +483,9 @@ def load(catalog: Catalog | None) -> Book | None:
     with _LOCK:
         if catalog not in _KNOWN:
             try:
-                _KNOWN[catalog] = Book(catalog)
+                book = _KNOWN[catalog] = Book(catalog)
+                for who in VITALS:          # or the window reads it
+                    book.body(who, None)
             except LoadCancelled:
                 raise
             except Exception as e:  # noqa: BLE001 - the gear works without
@@ -434,10 +509,12 @@ def own(book: Book, key: int, refine: int = 0) -> Own:
         tuple(dict.fromkeys(filter(None, book._effects(s)))))
 
 
-def sheet(book: Book, worn: Iterable[Piece]) -> Sheet:
-    """What all of this gives when it is worn together."""
+def sheet(book: Book, worn: Iterable[Piece],
+          body: Mapping[int, int] | None = None) -> Sheet:
+    """What all of this gives when it is worn together, with what the
+    character has without it (:meth:`Book.body`)."""
     worn = sorted(worn, key=lambda p: p.slot)
-    always, sums = _Sum(), []
+    always, sums = _Sum(Counter(body)), []
     for p in worn:
         mine = _Sum()
         for one in (book.of(p.key, p.refine),
@@ -465,15 +542,15 @@ def sheet(book: Book, worn: Iterable[Piece]) -> Sheet:
             ATTACK, GUARD, CRITICAL, ATTACK_SPEED)) if s.value)
         if stats and (hand.flat[ATTACK] or p.slot == _SHIELD):
             held.append(Held(p, stats))
-    general = (DEFENSE, *LEVELS) if held else (ATTACK, DEFENSE, *LEVELS)
+    general = (*(k for k in (HEALTH, STAMINA, SPIRIT) if k in (body or ())),
+               ATTACK, DEFENSE, *LEVELS)
     return Sheet(
         (*_stats(book, always, general),
          *(book.resistance(buff, sum(n for (b, _s), n in
                                      always.buffs.items() if b == buff))
            for buff in RESISTANCES)),
         tuple(held), tuple(dict.fromkeys(filter(
-            None, book._effects(always)))),
-        tuple(_stats(book, always, (ATTACK,))))
+            None, book._effects(always)))))
 
 
 def _stats(book: Book, total: _Sum, keys: Iterable[int]) -> Iterator[Stat]:

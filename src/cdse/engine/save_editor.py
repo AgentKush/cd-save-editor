@@ -796,8 +796,10 @@ class OpenSave:
         with _one_reader(cancelled):
             book = W.load_map(self._catalog, cancelled)
             if self.map is None and book is not None:
-                self.map = M.MapEdits(self._body, book, self._edits,
-                                      self.dlc_access(*W.DLC_TABLES))
+                mine = M.MapEdits(self._body, book, self._edits,
+                                  self.dlc_access(*W.DLC_TABLES))
+                mine.read_ahead()           # or the window does it
+                self.map = mine
         return self.map
 
     def open_people(self, cancelled: Callable[[], bool] = lambda: False
@@ -1847,6 +1849,21 @@ class OpenSave:
         return self.mounts.note or (
             self.dlc_access(*H.DLC_TABLES).why if m.kind.dlc else "")
 
+    def why_not_call(self, card: str, who: int) -> str:
+        """Why a mount can't come when this character calls, or "". The one
+        that comes now changes too."""
+        had = self.mounts.called_by(card, who)
+        return self.why_not_mount(card) \
+            or self.mounts.why_not_call(card, who) \
+            or (self.why_not_mount(had) if had not in ("", card) else "")
+
+    def set_mount_rider(self, card: str, who: int) -> None:
+        """Have a mount come when this character calls. Raises
+        :class:`SaveProblem`."""
+        if why := self.why_not_call(card, who):
+            raise SaveProblem(why)
+        self.mounts.set_rider(card, who)
+
     def set_mount_gear(self, card: str, slot: int, key: int) -> None:
         """Have a mount wear a new piece, or the one again that it wears in
         the save. That goes to the bag for a new one, or to the storage when
@@ -1893,6 +1910,8 @@ class OpenSave:
 
     def _undo_mount(self, card: str, name: str) -> None:
         with self._all_or_nothing():
+            if name in (H.RIDER, H.NEW):
+                self.mounts.take_back_rider(card)
             for k in [k for k in self._edits if k[0] == card
                       and name in (k[1], H.NEW)]:
                 del self._edits[k]

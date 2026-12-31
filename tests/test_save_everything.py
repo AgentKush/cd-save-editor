@@ -453,6 +453,7 @@ def test_an_area_whose_rest_is_known(make, known, free):  # noqa: F811
     rest = W.CLAN if known else 987654
     doc.map.book.holds[W.TOWN] = (M.M.Hold(
         "walking in teaches more than the area", along=frozenset({rest})),)
+    doc.map._plans.clear()                  # they were read ahead
     c = doc.map.choice(M.AREAS)
     assert (W.TOWN in doc.map._plan(M.AREAS).learn) == free
     assert any("teaches more" in why for _n, why in c.held) != free

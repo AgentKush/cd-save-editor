@@ -38,7 +38,8 @@ TYPES = [*Y.TYPES,
              ("_lastBreedingTime", "uint64", 0, 8),
              ("_isMainMercenary", "bool", 0, 1),
              ("_isInitialize", "bool", 0, 1),
-             ("_equipItemList", Y.OBJ, 6, 0), ("_currentHp", "TStat", 0, 8)]),
+             ("_equipItemList", Y.OBJ, 6, 0), ("_currentHp", "TStat", 0, 8),
+             ("_lastSummoned", "bool", 0, 1)]),
          ("ExperienceLevelSaveData", [
              ("_level", "TLevel", 0, 4), ("_exp", "TExperience", 0, 8),
              *((name, Y.OBJ, 4, 8) for name in H._DAILY)]),
@@ -316,6 +317,132 @@ def test_a_new_mount(folder):  # noqa: F811
     assert [y.int("_itemKey") for y in new.list("_equipItemList")] == [BETTER]
     assert not {y.int("_itemNo") for y in new.list("_equipItemList")} & {
         *numbers}
+
+
+def owned(who: int, **more) -> dict:
+    return {"_ownedCharacterKey": who, **({"_isMainMercenary": 1}
+                                          if who == 1 else {}), **more}
+
+
+def riders(doc: S.OpenSave) -> dict[str, int]:
+    return {m.card: m.rider for m in doc.mounts.mounts()}
+
+
+def flags(all_of) -> list[tuple]:
+    return [(x.int("_mercenaryNo"), x.int("_ownedCharacterKey", 0),
+             x.int("_isMainMercenary", 0), x.int("_lastSummoned", 0))
+            for x in all_of if x.int("_characterKey") > 6]
+
+
+def test_each_character_has_a_horse(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), horse(12, **owned(1, _lastSummoned=1)),
+               mount(ROAN, 13, **owned(6)), mount(HORSE, 14))
+    a, b, c = (f"mounts/{n}" for n in (12, 13, 14))
+    assert doc.mounts.callers(a) == (1, 6)
+    assert riders(doc) == {a: 1, b: 6, c: 0}
+    # what somebody rides is swapped, so nobody is left without
+    doc.set_mount_rider(a, 6)
+    assert riders(doc) == {a: 6, b: 1, c: 0}
+    assert texts(doc) == ["Herspia 1: now the horse of Oongka",
+                          "Herspia 2: now the horse of Kliff"]
+    assert doc.mounts.mount(b).main and not doc.mounts.mount(a).main
+    # one that nobody rides can be had without that
+    doc.set_mount_rider(c, 1)
+    assert riders(doc) == {a: 6, b: 0, c: 1}
+    # nobody has an own one of Damiane's here
+    with pytest.raises(S.SaveProblem):
+        doc.set_mount_rider(c, 4)
+    assert flags(saved(doc)) == [(12, 6, 0, 0), (13, 0, 0, 0), (14, 1, 1, 0)]
+
+
+def test_a_swap_is_taken_back_as_one(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), horse(12, **owned(1)),
+               mount(ROAN, 13, **owned(6)))
+    was = riders(doc)
+    doc.set_mount_rider("mounts/13", 1)
+    assert len(doc.changes()) == 2
+    doc.undo(f"mounts/12|{H.RIDER}")
+    assert not doc.changes() and riders(doc) == was
+    # and doing the opposite leaves nothing behind
+    doc.set_mount_rider("mounts/13", 1)
+    doc.set_mount_rider("mounts/12", 1)
+    assert not doc.changes() and riders(doc) == was
+
+
+def test_what_has_nothing_to_do_with_it_stays(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), mount(4, 6), horse(12, **owned(1)),
+               mount(ROAN, 13, **owned(4)), mount(HORSE, 14, **owned(6)),
+               mount(HORSE, 15), mount(HORSE, 16))
+    doc.set_mount_rider("mounts/15", 4)
+    doc.set_mount_rider("mounts/16", 6)
+    doc.undo(f"mounts/15|{H.RIDER}")
+    got = riders(doc)
+    assert (got["mounts/13"], got["mounts/15"]) == (4, 0)
+    assert (got["mounts/14"], got["mounts/16"]) == (0, 6)
+    # a ring of three goes together
+    doc.undo(f"mounts/16|{H.RIDER}")
+    assert not doc.changes()
+    doc.set_mount_rider("mounts/12", 4)
+    doc.set_mount_rider("mounts/12", 6)
+    assert len(doc.changes()) >= 2
+    doc.undo(doc.changes()[0].id)
+    assert not doc.changes()
+
+
+def test_the_other_one_may_be_the_dlcs(folder, monkeypatch):  # noqa: F811
+    doc = made(folder, mount(6, 5), horse(12, **owned(1)),
+               mount(ROAN, 13, **owned(6)), mount(HORSE, 14))
+    monkeypatch.setattr(doc, "why_not_mount", lambda card: "DLC" if
+                        card == "mounts/13" else "")
+    for card, who in (("mounts/12", 6), ("mounts/14", 6), ("mounts/13", 1)):
+        with pytest.raises(S.SaveProblem, match="DLC"):
+            doc.set_mount_rider(card, who)
+    assert not doc.changes()
+    doc.set_mount_rider("mounts/14", 1)
+    assert riders(doc)["mounts/14"] == 1
+
+
+def test_who_has_the_only_one_keeps_it(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), horse(12, **owned(1)))
+    with pytest.raises(S.SaveProblem, match="Kliff"):
+        doc.set_mount_rider("mounts/12", 6)
+    # with a new one for him there is no need to
+    new = doc.add_mount(ROAN)
+    doc.set_mount_rider(new, 6)
+    assert riders(doc) == {"mounts/12": 1, new: 6}
+    doc.set_mount_rider("mounts/12", 6)
+    assert riders(doc) == {"mounts/12": 6, new: 1}
+    doc.undo(f"{new}|{H.NEW}")
+    assert not doc.changes() and riders(doc) == {"mounts/12": 1}
+
+
+def test_a_new_horse_for_somebody_else(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), horse(12, **owned(1)))
+    doc.set_mount_rider(doc.add_mount(ROAN), 6)
+    (_n, *a), (_m, *b) = flags(saved(doc))
+    assert (a, b) == ([1, 1, 0], [6, 0, 0])
+
+
+def test_the_others_come_to_everybody(folder):  # noqa: F811
+    doc = made(folder, mount(6, 5), mount(BEAR, 13, **owned(1)),
+               horse(12 + 2, **owned(1)))
+    new = doc.add_mount(BEAR + 1) if doc.mounts.book.kind(BEAR + 1) else None
+    assert new is None and doc.mounts.callers("mounts/13") == (1,)
+    with pytest.raises(S.SaveProblem):
+        doc.set_mount_rider("mounts/13", 6)
+    doc = made(folder, mount(6, 5), mount(BEAR, 13, **owned(1)),
+               mount(BEAR, 14))
+    doc.set_mount_rider("mounts/14", 1)
+    assert texts(doc) == ["White Bear: comes when you call"]
+    assert flags(saved(doc)) == [(13, 0, 0, 0), (14, 1, 1, 0)]
+
+
+def test_one_that_can_not_be_shown_may_be_the_one(folder):  # noqa: F811
+    doc = made(folder, mount(GONE, 5, **owned(1)), mount(HORSE, 12))
+    assert doc.mounts.why_not_call("mounts/12", 1)
+    with pytest.raises(S.SaveProblem):
+        doc.set_mount_rider("mounts/12", 1)
+    assert not doc.changes()
 
 
 def test_a_new_one_goes_with_all_that_it_has(folder):  # noqa: F811

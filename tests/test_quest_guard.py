@@ -75,7 +75,7 @@ def scene(monkeypatch):
     (G.Rule(1, (1,)), DAMIANE, False),          # back to Kliff always works
     (G.Rule(1, (), (DAMIANE,)), DAMIANE, False),
     (G.Rule(1, (), (1,)), 1, True),
-    (G.Rule(1, (), (1,)), OONGKA, True),        # he can't be played after it
+    (G.Rule(1, (), (1,)), OONGKA, False),       # who is played stays
     (G.Rule(1, (OONGKA,)), 1, True),
     (G.Rule(1, (DAMIANE, 1), (), True), 1, False),
     (G.Rule(1, (DAMIANE, 1), (), True), DAMIANE, False),
@@ -90,6 +90,57 @@ def _away(f: G.Flow, done=(), run=None, scenes=None, finish=(), restart=()):
     steps = dict.fromkeys(done, 5) | (run or {})
     return G.sent_away(f, {q: 5 for q in done if q < 100}, steps,
                        scenes or {}, finish, restart)
+
+
+@pytest.mark.parametrize("bans, played, away", [
+    ((1, OONGKA), OONGKA, True), ((1, OONGKA), DAMIANE, False),
+    ((OONGKA,), OONGKA, False), ((), OONGKA, False)])
+def test_who_a_scene_does_without(bans, played, away):
+    """Back to Kliff works, unless he can't be there either."""
+    assert G.Rule(1, (), bans).sends_away(played) is away
+
+
+def test_two_scenes_that_do_without_both():
+    """Each alone is well: one has no Kliff, the other no Oongka."""
+    f = flow()
+    one, two = SLEEP, SLEEP + 1
+    f = replace(f, rules={one: G.Rule(Q.SIEGE, (), (G.KLIFF,)),
+                          two: G.Rule(Q.SIEGE, (), (OONGKA,))},
+                scenes={one: (one,), two: (two,)})
+
+    def got(scenes, played=OONGKA, at=(two,)):
+        g = replace(f, first={**f.first, Q.CAMP: G.Starts(at)})
+        return G.sent_away(g, {}, {}, scenes, (), (Q.CAMP,), played)
+    assert not got({})                      # back to Kliff
+    assert got({one: 2}) == {two: Q.CAMP}   # who isn't allowed
+    assert not got({one: 5}) and not got({one: 2}, DAMIANE)
+    # also when both start now
+    assert got({}, at=(one, two)) == {two: Q.CAMP}
+    assert got({}, at=(two, one)) == {two: Q.CAMP}
+
+
+def test_one_for_kliff_and_one_without_him():
+    """The game would go back to Kliff, but he can't be there."""
+    kliff = G.Rule(Q.CAMP, (G.KLIFF,), (), True)
+    assert not kliff.sends_away(OONGKA) and kliff.goes_back(OONGKA)
+    assert not kliff.goes_back(G.KLIFF)
+    # who may be there as well isn't changed, nor for one that doesn't lead
+    assert not G.Rule(1, (G.KLIFF, OONGKA), (), True).goes_back(OONGKA)
+    assert not G.Rule(1, (G.KLIFF,)).goes_back(OONGKA)
+    one, two = SLEEP, SLEEP + 1
+    f = replace(flow(), rules={one: G.Rule(Q.SIEGE, (OONGKA,), (G.KLIFF,)),
+                               two: kliff},
+                scenes={one: (one,), two: (two,)})
+
+    def got(scenes, *at):
+        g = replace(f, first={**f.first, Q.CAMP: G.Starts(at)})
+        return G.sent_away(g, {}, {}, scenes, (), (Q.CAMP,), OONGKA)
+    assert not got({}, one) and not got({}, two)
+    assert got({}, one, two) and got({}, two, one)
+    # or one of them runs already
+    assert got({one: 2}, two) == {two: Q.CAMP}
+    assert got({two: 2}, one) == {one: Q.CAMP}
+    assert not got({two: 5}, one)
 
 
 def test_what_starts_one():
@@ -243,6 +294,69 @@ def test_a_quest_with_another_character(make, scene):  # noqa: F811
     assert set(got.quests) == {Q.FAVOR, Q.FISH, Q.VOYAGE} and not got.why
     assert (got.play, got.behind, got.up_to) == ((Q.CAMP, Q.SIEGE), 2, 0)
     assert written(doc).to_bytes() == was
+
+
+def test_all_of_them_without_the_few(make, scene, monkeypatch):  # noqa: F811
+    """One without Kliff is left out, not all that go back to him, and the
+    player is told."""
+    scene()
+    w = make().journal.work
+    w.everything = True
+    _as(w, OONGKA)
+
+    def both(quests, again=(), tiles=None, played=0):
+        quests = {*quests}
+        if not {Q.FAVOR, Q.FISH} <= quests:
+            return {}
+        return {SLEEP: Q.FAVOR} if played == G.KLIFF else {
+            SLEEP + 1: Q.FISH}
+    monkeypatch.setattr(w, "_sent_away", both)
+    got = w.preview_all(True, True)
+    assert Q.FISH in got.quests and Q.FAVOR not in got.quests
+    assert "another character" in got.out[Q.FAVOR]
+    # what was chosen before stays
+    w.finish(Q.FAVOR)
+    got = w.preview_all(True, True)
+    assert Q.FISH not in got.quests and Q.FISH in got.out
+
+
+def _as(w, played: int, *others: int) -> None:
+    w._played, w._others = played, others
+    w._away.clear()
+    w._away_again.clear()
+
+
+def test_the_one_who_is_wanted_is_played(make, scene):  # noqa: F811
+    """In the game the player switched to him, and saved."""
+    scene((Q.CAMP, Q.SIEGE))
+    w = make().journal.work
+    w.everything = True
+    _as(w, G.KLIFF, OONGKA)
+    switch = "switch to Oongka"
+    assert switch in w.why_finish(Q.SIEGE) and switch in w.why_finish(Q.CAMP)
+    _as(w, G.KLIFF, DAMIANE)
+    assert "switch to" not in w.why_finish(Q.SIEGE)
+    _as(w, OONGKA, G.KLIFF)
+    assert not w.why_finish(Q.SIEGE) and not w.why_finish(Q.CAMP)
+    w.finish(Q.SIEGE, True)
+    assert not w.problem()
+
+
+def test_who_has_to_be_somebody_else_first(make, scene, monkeypatch):  # noqa: F811
+    """A quest runs without Kliff: that one first, but only when it can be
+    completed here."""
+    scene()
+    w = make(quests={Q.AMBUSH: 5, Q.CAMP: 5, Q.SIEGE: 2},
+             scenes=[(SLEEP, 2)]).journal.work
+    _as(w, OONGKA)
+    monkeypatch.setattr(w, "_stops", lambda: {
+        Q.FISH: {SLEEP: Q.FISH}})
+    assert "Complete \u201cThe Traitor Falls\u201d first" in w.held(Q.FISH)
+    assert w._why_behind(Q.FISH) == w.held(Q.FISH)
+    monkeypatch.setattr(w, "_stops", lambda: {
+        Q.FISH: {SLEEP: Q.FISH}, Q.SIEGE: {SLEEP: Q.SIEGE}})
+    assert not w.held(Q.FISH) and not w.held(Q.SIEGE)
+    assert "first, load" not in w._why_behind(Q.SIEGE)
 
 
 def test_the_story_goes_up_to_it(make, scene):  # noqa: F811

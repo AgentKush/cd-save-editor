@@ -44,10 +44,12 @@ from cdse.engine.game_data import (
     stoppable,
 )
 from cdse.engine.people_tables import _bare
+from cdse.engine.save_gear import NAMES
 from cdse.engine.skill_tree import _Rows, game_texts
 from cdse.i18n import tr
 
-__all__ = ["CARD", "DLC_TABLES", "GEAR", "LEVEL", "NEW", "RIDDEN",
+__all__ = ["CARD", "DLC_TABLES", "GEAR", "LEVEL", "NEW", "OWN", "RIDDEN",
+           "RIDER",
            "SOLD", "Book", "Kind", "Mount", "MountEdits", "Piece",
            "card_of", "load_mounts", "ridden"]
 
@@ -58,6 +60,8 @@ CARD = "mounts/"
 _NEW_CARD = "mounts/new/"
 #: what a change is about: the level, that it is new, or GEAR and the slot
 LEVEL, NEW, GEAR = "level", "new", "gear/"
+#: and who calls it: a character's key
+RIDER = "rider"
 #: the cards of what the mounts of the save wear: this, the mount's number
 #: and the slot
 RIDDEN = "ridden/"
@@ -66,6 +70,9 @@ BLOCK, LIST = "MercenaryClanSaveData", "_mercenaryDataList"
 #: the kinds of companions that are ridden or driven, by what they are called
 KINDS = {78: "horse", 81: "special", 66: "wagon", 85: "ship", 79: "dragon",
          80: "machine", 82: "machine", 65: "special"}
+#: The kinds of which each character has one. Of the others they share the
+#: one that comes, which the save has as Kliff's.
+OWN = (78,)
 #: the tables that the mounts of the DLC are in
 DLC_TABLES = ("characterinfo",)
 #: StatusInfoKey of the health
@@ -287,6 +294,8 @@ class Mount:
     new: bool = False
     #: the one of its kind that comes when it is called
     main: bool = False
+    #: who calls it, 0 when it stays at home
+    rider: int = 0
     changed: bool = False
     #: slot -> what is new there
     put_on: frozenset[int] = frozenset()
@@ -304,6 +313,7 @@ class _Owned:
     exp: int
     name: str
     main: bool
+    rider: int
     #: slot -> the item
     gear: dict[int, int] = field(default_factory=dict)
 
@@ -370,9 +380,11 @@ class MountEdits:
         #: how many the save has that can't be shown: the DLC's when it isn't
         #: installed, or not stored in the known way
         self.unknown = 0
-        #: those: the kind and character, None when not known, and whether it
-        #: is the main one
-        self._others: list[tuple[int | None, int | None, bool]] = []
+        #: those: the kind and character, None when not known, whether it is
+        #: the main one, and who calls it
+        self._others: list[tuple[int | None, int | None, bool, int]] = []
+        #: who can call a horse of their own
+        self.riders = (_KLIFF,)
         #: why nothing can be added, or ""
         self.note = ""
         blocks = [(n, b) for n, b in enumerate(body.blocks)
@@ -381,6 +393,7 @@ class MountEdits:
             self.note = tr("save.mounts.save_unknown")
             return
         nth, clan = blocks[0]
+        self.riders += tuple(played(body, [k for k in NAMES if k != _KLIFF]))
         numbers = [m.int("_mercenaryNo") for m in clan.list(LIST)]
         if None in numbers or numbers != sorted(set(numbers)):
             self.note = tr("save.mounts.save_unknown")
@@ -398,7 +411,8 @@ class MountEdits:
                 or not kind.levels:
             self.unknown += 1
             self._others.append((kind and kind.kind, key,
-                                 bool(m.int("_isMainMercenary", 0))))
+                                 bool(m.int("_isMainMercenary", 0)),
+                                 m.int("_ownedCharacterKey", 0)))
             return
         now = level.int("_level", 1)
         name = m.raw("_mercenaryName")
@@ -406,6 +420,7 @@ class MountEdits:
             (nth, LIST, i), kind, now, level.int("_exp", 0),
             name.decode("utf-8", "replace") if name else "",
             bool(m.int("_isMainMercenary", 0)),
+            m.int("_ownedCharacterKey", 0),
             {x.int("_slotNo"): x.int("_itemKey")
              for x in m.list("_equipItemList")
              if x.type.name == "ItemSaveData"
@@ -440,11 +455,13 @@ class MountEdits:
         title = self.title(kind)
         if o and o.name:
             title = f"{o.name} ({title})"
+        rider = self._riders(edits)[card]
+        moved = o is not None and rider != o.rider
         return Mount(
             card, kind, title, level,
             o.exp if same else self._exp(o, level) if o else 0, health,
-            gear, new, o.main if o else self._first(card, edits),
-            new or not same or bool(put_on) or gear.keys() != (
+            gear, new, o.main if o and not moved else rider == _KLIFF, rider,
+            new or not same or moved or bool(put_on) or gear.keys() != (
                 o.gear.keys() if o else set()), frozenset(put_on))
 
     def _health(self, kind: Kind, level: int, gear: Mapping[int, int]
@@ -497,9 +514,9 @@ class MountEdits:
         out = {}
         have = {o.kind.key for o in self._owned.values()} | {
             int(c.rpartition("/")[2]) for c in self._new()} | {
-            key for _kind, key, _main in self._others}
+            key for _kind, key, *_ in self._others}
         count = Counter([m.kind.kind for m in self.mounts()] + [
-            kind for kind, _key, _main in self._others])
+            kind for kind, *_ in self._others])
         for key in (*SOLD, *_GIVEN):
             kind = self.book.kind(key)
             if kind is None or kind.dlc:
@@ -526,8 +543,94 @@ class MountEdits:
         mine = kind(card)
         return not any(o.kind.kind == mine for o in self._owned.values()) \
             and not any(k == mine or k is None and main
-                        for k, _key, main in self._others) \
+                        for k, _key, main, _who in self._others) \
             and next(c for c in self._new(edits) if kind(c) == mine) == card
+
+    # -- who calls them -------------------------------------------------
+
+    def _kind_of(self, card: str) -> int:
+        o = self._owned.get(card)
+        return (o.kind if o else self.book.kind(
+            int(card.rpartition("/")[2]))).kind
+
+    def _riders(self, edits: Mapping[tuple[str, str], int]
+                ) -> dict[str, int]:
+        """Who calls each of them, 0 for nobody."""
+        out = {c: o.rider for c, o in self._owned.items()} | {
+            c: _KLIFF if self._first(c, edits) else 0
+            for c in self._new(edits)}
+        for (card, name), who in edits.items():
+            if name == RIDER and card in out:
+                kind = self._kind_of(card)
+                for c in out:
+                    if out[c] == who and self._kind_of(c) == kind:
+                        out[c] = 0
+                out[card] = who
+        return out
+
+    def called_by(self, card: str, who: int) -> str:
+        """The one of the kind of ``card`` that this character calls now."""
+        kind = self._kind_of(card)
+        return next((c for c, w in self._riders(self._edits).items()
+                     if w == who and self._kind_of(c) == kind), "")
+
+    def callers(self, card: str) -> tuple[int, ...]:
+        """Who can have a mount come when it is called."""
+        return self.riders if self._kind_of(card) in OWN else (_KLIFF,)
+
+    def why_not_call(self, card: str, who: int) -> str:
+        """Why a mount can't become the one that this character calls, or
+        ""."""
+        now, kind = self.mount(card).rider, self._kind_of(card)
+        if now == who:
+            return ""
+        if who not in self.callers(card) or now not in (0, *self.riders) \
+                or any(k in (None, kind) and (w == who or main)
+                       for k, _key, main, w in self._others):
+            return tr("save.mounts.other_called")
+        if now and not self.called_by(card, who):
+            return tr("save.mounts.no_swap", who=NAMES[now])
+        return ""
+
+    def set_rider(self, card: str, who: int) -> None:
+        """Have a mount come when this character calls. When it is somebody
+        else's already, the two swap. ``why_not_call`` says why not."""
+        now, had = self.mount(card).rider, self.called_by(card, who)
+        if now == who:
+            return
+        want = self._riders(self._edits)
+        if had:
+            want[had] = now
+        want[card] = who
+        self.forget_riders(card)
+        as_it_was = self._riders(self._edits)
+        for c, w in want.items():
+            if w and w != as_it_was[c] and self._kind_of(c) \
+                    == self._kind_of(card):
+                self._edits[c, RIDER] = w
+
+    def take_back_rider(self, card: str) -> None:
+        """Take back who calls this one, with all that was swapped for it.
+        What has nothing to do with it stays."""
+        kind, now = self._kind_of(card), self._riders(self._edits)
+        was = self._riders({k: v for k, v in self._edits.items()
+                            if k[1] != RIDER})
+        moved = {c: {was[c], w} - {0} for c, w in now.items()
+                 if w != was[c] and self._kind_of(c) == kind}
+        with_it, who = {card}, set(moved.get(card, ()))
+        while more := {c for c, of in moved.items()
+                       if c not in with_it and of & who}:
+            with_it |= more
+            who.update(*(moved[c] for c in more))
+        for c in with_it:
+            self._edits.pop((c, RIDER), None)
+
+    def forget_riders(self, card: str) -> None:
+        """Take back who calls the mounts of this one's kind."""
+        kind = self._kind_of(card)
+        for k in [k for k in self._edits if k[1] == RIDER
+                  and k[0].startswith(CARD) and self._kind_of(k[0]) == kind]:
+            del self._edits[k]
 
     # -- changing -------------------------------------------------------
 
@@ -570,6 +673,10 @@ class MountEdits:
             was = self._owned[card].level if not m.new else 1
             return tr("save.mounts.change_level", mount=m.title, before=was,
                       after=m.level)
+        if name == RIDER:
+            return tr("save.mounts.change_caller", mount=m.title,
+                      who=NAMES[m.rider]) if m.kind.kind in OWN \
+                else tr("save.mounts.change_called", mount=m.title)
         return tr("save.mounts.change_gear", mount=m.title,
                   item=self.book.catalog.item_title(self._edits[card, name]))
 
@@ -600,6 +707,8 @@ class MountEdits:
         and the differences they make in ``wanted``."""
         numbers = I.free_numbers(I.used_numbers(body), counter)
         changed = {c for c, _name in edits}
+        riders = self._riders(edits)
+        changed |= {c for c, o in self._owned.items() if riders[c] != o.rider}
         for card, o in self._owned.items():
             if card in changed or self._gear(card, edits)[0] != o.gear:
                 self._write_owned(body, card, edits, numbers, when, wanted)
@@ -637,6 +746,13 @@ class MountEdits:
                     ("_level", level if level > 1 else None),
                     ("_exp", self._exp(self._owned[card], level) or None)):
                 put(m.raw("_levelData"), name, value, (*at, "_levelData"))
+        who = self._riders(edits)[card]
+        if who != self._owned[card].rider:
+            put(m, "_ownedCharacterKey", who or None, at)
+            put(m, "_isMainMercenary", 1 if who == _KLIFF else None, at)
+            if m.has("_lastSummoned"):
+                # only one that somebody calls is out in the world
+                put(m, "_lastSummoned", None, at)
         name = "_equipItemList"
         had, path = was.raw(name), (*at, name)
         fresh = {id(x) for x in self._put_on(
@@ -699,13 +815,13 @@ class MountEdits:
             level.values[level.type.index["_level"]] = level.bytes_for(
                 "_level", got)
         x, now = empty(_MOUNT), _now(body)
-        first = self._first(card, edits)
+        who = self._riders(edits)[card]
         for name, value in {
                 "_characterKey": int(card.rpartition("/")[2]),
                 "_mercenaryNo": number,
-                "_ownedCharacterKey": _KLIFF if first else None,
+                "_ownedCharacterKey": who or None,
                 "_lastPaidTime": now, "_lastBreedingTime": now,
-                "_isMainMercenary": 1 if first else None,
+                "_isMainMercenary": 1 if who == _KLIFF else None,
                 "_isInitialize": 1}.items():
             if value is not None:
                 x.values[x.type.index[name]] = x.bytes_for(name, value)
@@ -716,7 +832,8 @@ class MountEdits:
                  edits: Mapping[tuple[str, str], int]) -> bool:
         """Whether the written save, read again, has these mounts."""
         def told(m: Mount) -> tuple:
-            return m.kind.key, m.level, m.exp, m.health, m.main, m.gear
+            return (m.kind.key, m.level, m.exp, m.health, m.main, m.rider,
+                    m.gear)
         mine = [told(self._mount(c, edits)) for c in (
             *self._owned, *self._new(edits))]
         have = [told(m) for m in done.mounts()]

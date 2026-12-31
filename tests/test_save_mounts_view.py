@@ -100,6 +100,50 @@ def test_a_save_without_any(page):
     assert v.add_one.isEnabled()
 
 
+def test_who_calls_a_horse(page):
+    p = page(mount(6, 5), horse(_ownedCharacterKey=1, _isMainMercenary=1),
+             mount(ROAN, 15, _ownedCharacterKey=6),
+             mount(BEAR, 16, _ownedCharacterKey=1, _isMainMercenary=1),
+             mount(BEAR, 17))
+    v = p._mounts
+
+    def shown() -> list[tuple[str, bool, bool]]:
+        return [(b.text(), b.isChecked(), b.isEnabled())
+                for b in v.calls.buttons]
+    assert shown() == [("Kliff", True, True), ("Oongka", False, True)]
+    assert "Kliff" in v.list.rows.rows[0].about
+    v.calls.buttons[1].click()
+    assert len(p._doc.changes()) == 2
+    assert shown() == [("Kliff", False, True), ("Oongka", True, True)]
+    assert "Oongka" in v.list.rows.rows[0].about
+    # what is chosen already stays so
+    v.calls.buttons[1].click()
+    assert [x[1] for x in shown()] == [False, True]
+    assert len(p._doc.changes()) == 2
+    # one button for what all of them share
+    v.list.setCurrentIndex(v.list.rows.index(3))
+    assert shown() == [("Have this one come", False, True)]
+    v.calls.buttons[0].click()
+    assert shown() == [("Comes when called", True, True)]
+    v.list.setCurrentIndex(v.list.rows.index(2))
+    assert shown() == [("Have this one come", False, True)]
+
+
+def test_the_buttons_follow_the_other_horses(page):
+    p = page(mount(6, 5), horse(_ownedCharacterKey=1, _isMainMercenary=1))
+    v, doc = p._mounts, p._doc
+    assert not v.calls.buttons[1].isEnabled()   # Kliff would have none
+    new = doc.add_mount(ROAN)
+    p._after_edit()
+    doc.set_mount_rider(new, 6)
+    p._after_edit()
+    v.list.setCurrentIndex(v.list.rows.index(0))
+    assert v._card == "mounts/12" and v.calls.buttons[1].isEnabled()
+    doc.undo(f"{new}|new")
+    p._after_edit()
+    assert not v.calls.buttons[1].isEnabled()
+
+
 def test_levels(page):
     p = page(horse(exp=4), mount(ROAN, 15))
     v = p._mounts

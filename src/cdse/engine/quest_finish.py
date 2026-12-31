@@ -657,6 +657,9 @@ def fit(book: QuestBook, rows: Rows, bag: Bag, chosen: Iterable[int],
             has |= _items(book.works, rows, (k,))
         else:
             out.append(k)
+    # what is missing for the others is told too
+    best.bad |= {k: b for k, b in got.bad.items()
+                 if k not in best.quests and k not in best.bad}
     return best, out
 
 
