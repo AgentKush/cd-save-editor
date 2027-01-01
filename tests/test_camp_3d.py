@@ -117,6 +117,52 @@ def test_the_simpler_forms_of_a_model():
             SF.read_simpler(bad, full, _PAMI)
 
 
+class _X11:
+    """The libraries of a Linux desktop, as far as they are asked here."""
+
+    def __init__(self, display=1, extension=1, kinds=3):
+        self.closed = 0
+
+        def f(give):
+            def call(*_a):
+                return give
+            return call
+        self.XOpenDisplay = f(display)
+        self.XDefaultScreen = self.XFree = f(0)
+        self.glXQueryExtension = f(extension)
+
+        def choose(_d, _s, _what, many):
+            many._obj.value = kinds
+            return 5 if kinds else None
+        self.glXChooseFBConfig = choose
+
+        def close(_d):
+            self.closed += 1
+        self.XCloseDisplay = close
+
+
+@pytest.mark.parametrize("of, ends", [
+    ({}, False), ({"kinds": 0}, True), ({"extension": 0}, False),
+    ({"display": None}, True)])
+def test_linux_without_a_driver_has_the_flat_plan(monkeypatch, of, ends):
+    x = _X11(**of)
+    monkeypatch.setattr(camp_gl.sys, "platform", "linux")
+    monkeypatch.setattr(camp_gl.QGuiApplication, "platformName",
+                        lambda: "xcb")
+    monkeypatch.setattr(camp_gl.ctypes, "CDLL", lambda _name: x)
+    assert camp_gl._would_end() is ends
+    assert x.closed == (of.get("display", 1) is not None)
+    if ends:
+        assert camp_gl.start() is None
+
+    def missing(_name):
+        raise OSError
+    monkeypatch.setattr(camp_gl.ctypes, "CDLL", missing)
+    assert not camp_gl._would_end()
+    monkeypatch.setattr(camp_gl.sys, "platform", "win32")
+    assert not camp_gl._would_end()
+
+
 def test_what_a_heap_of_models_takes_up():
     def row(x, z, big=1.):
         return (big, 0, 0, x, 0, big, 0, 0, 0, 0, big, z)

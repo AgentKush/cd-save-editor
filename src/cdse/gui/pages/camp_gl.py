@@ -6,16 +6,19 @@ that can't; ``camp_3d`` has the widget that shows the pictures.
 """
 from __future__ import annotations
 
+import ctypes
 import logging
 import math
 import re
 import struct
+import sys
 from array import array
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import (
+    QGuiApplication,
     QImage,
     QMatrix4x4,
     QOffscreenSurface,
@@ -326,9 +329,42 @@ def _vector(v) -> QVector3D:
     return QVector3D(*v)
 
 
+def _would_end() -> bool:
+    """Whether Qt would end the whole app instead of saying that there is no
+    OpenGL: it does on Linux when X11 has the extension for it, but not one
+    kind of picture to offer, as when the driver can't be loaded."""
+    if not sys.platform.startswith("linux") \
+            or QGuiApplication.platformName() != "xcb":
+        return False
+    try:
+        x, gl = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libGL.so.1")
+    except OSError:
+        return False                        # then Qt does say so
+    x.XOpenDisplay.restype = gl.glXChooseFBConfig.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not display:
+        return True
+    try:
+        one, two = ctypes.c_int(), ctypes.c_int()
+        if not gl.glXQueryExtension(display, ctypes.byref(one),
+                                    ctypes.byref(two)):
+            return False                    # then too
+        many = ctypes.c_int()
+        kinds = gl.glXChooseFBConfig(display, x.XDefaultScreen(display), None,
+                                     ctypes.byref(many))
+        if kinds:
+            x.XFree(ctypes.c_void_p(kinds))
+        return not many.value
+    finally:
+        x.XCloseDisplay(display)
+
+
 def start() -> Painter3D | None:
     """One that draws, or None where that isn't possible."""
     try:
+        if _would_end():
+            logger.warning("camp: no 3D: no driver")
+            return None
         form = QSurfaceFormat()
         form.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
         form.setVersion(3, 3)

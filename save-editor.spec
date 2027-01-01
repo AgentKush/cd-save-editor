@@ -92,6 +92,17 @@ UNUSED = {
     "qt6virtualkeyboard.dll", "qt6network.dll",
     "qdirect2d.dll", "qtvirtualkeyboardplugin.dll", "qpdf.dll", "qtiff.dll",
     "qwebp.dll", "qicns.dll", "qtga.dll", "qwbmp.dll"}
+# On Linux a graphics driver is loaded into the app, and it needs these from the
+# computer it is on. With the older ones from here it can't be loaded, and there
+# is no OpenGL. Every desktop has them.
+SYSTEM = (
+    "libstdc++.so", "libgcc_s.so", "libx11.so", "libx11-xcb.so", "libxcb.so",
+    "libxcb-dri", "libxcb-glx.so", "libxcb-present.so", "libxcb-randr.so",
+    "libxcb-shm.so", "libxcb-sync.so", "libxcb-xfixes.so", "libxext.so",
+    "libxfixes.so", "libxshmfence.so", "libdrm", "libexpat.so", "libz.so",
+    "libwayland-client.so", "libwayland-server.so", "libgl.so", "libglx.so",
+    "libegl.so", "libopengl.so", "libgldispatch.so", "libgbm.so"
+) if sys.platform.startswith("linux") else ()
 CODECS = ("_avif", "_webp", "_imagingcms")
 LANGUAGES = {"ar", "de", "en", "es", "fr", "id", "it", "ja", "ko", "pl", "pt",
              "ru", "tr", "uk", "zh"}
@@ -102,7 +113,7 @@ def wanted(name: str) -> bool:
     if file.endswith(".qm"):
         words = file[:-3].split("_")
         return bool(LANGUAGES & set(words[1:]))
-    return file not in UNUSED and not file.startswith(CODECS)
+    return file not in UNUSED and not file.startswith((*CODECS, *SYSTEM))
 
 
 a.binaries = [b for b in a.binaries if wanted(b[0])]
