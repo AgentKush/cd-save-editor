@@ -3,6 +3,7 @@ painter that doesn't need a graphics card, and the page. The real camps are
 read with ``CDSE_GAME_DIR`` (skipped without it)."""
 from __future__ import annotations
 
+import re
 import struct
 from array import array
 
@@ -36,6 +37,7 @@ _PAMI = """<Material PrimitiveName="wall" MaterialName="Wood" AlphaTest="1">
 <V Name="_baseColorTexture" Value="A/Wall.dds"/>
 <V Name="_tintColor" Value="0.5 1 1 1"/></Material>
 <Material PrimitiveName="hidden" MaterialName="NoRender"></Material>
+<Material PrimitiveName="deep" MaterialName="WaterVolume"></Material>
 <Material PrimitiveName="plain" MaterialName="Stone">
 <RepresentColor x="1" y="0.5" z="0"/></Material>"""
 
@@ -48,16 +50,84 @@ def with_count(*parts) -> bytes:
 
 def test_a_model_and_what_is_on_it():
     m = SF.read_model(with_count(("wall.dds", LOW), ("hidden.dds", LOW),
-                                 ("plain.dds", LOW)), _PAMI)
-    assert not m.tree and len(m.corners) == 9 * 20
+                                 ("deep.dds", LOW), ("plain.dds", LOW)),
+                      _PAMI)
+    assert not m.tree and len(m.corners) == 12 * 20
     wall, plain = m.parts
     assert (wall.picture, wall.holes, wall.kind) == ("a/wall.dds", True,
                                                      "Wood")
     assert wall.tint[0] == pytest.approx(.5 ** 2.2)
     assert plain.picture == "" and plain.tint[0] == 1
     # the corners of each part come after those of the one before
-    assert array("I", m.index).tolist() == [0, 1, 2, 6, 7, 8]
+    assert array("I", m.index).tolist() == [0, 1, 2, 9, 10, 11]
     assert m.size[0] == pytest.approx(113)
+
+
+def whole(*names) -> bytes:
+    """A model with these parts, named as the game names them."""
+    return re.sub(rb"/some/where/([\w.]+)",
+                  lambda m: m[1].ljust(len(m[0]), b"\0"),
+                  with_count(*((n, LOW) for n in names)))
+
+
+def simpler(*forms, old=b"") -> bytes:
+    """A ``.pamlod``: for each form its parts as (name, corners, indices)."""
+    head, body, table = bytearray(112 - 28), b"", b""
+    for i, parts in enumerate(forms):
+        v = k = 0
+        head += struct.pack("<2I", i + 1, len(parts))
+        for name, mine, index in parts:
+            head += struct.pack("<4I", mine, len(index), v, k)
+            head += (name + b"\0" + old).ljust(520, b"\0")
+            v, k = v + mine, k + len(index)
+        table += struct.pack("<2I", len(body), 20 * v + 2 * k) + bytes(4)
+        body += bytes(20 * v) + b"".join(
+            struct.pack(f"<{len(x)}H", *x) for _n, _m, x in parts)
+    start = len(head) + len(table) + 8
+    for i in range(len(forms)):
+        at, = struct.unpack_from("<I", table, 12 * i)
+        table = table[:12 * i] + struct.pack("<I", at + start) \
+            + table[12 * i + 4:]
+    struct.pack_into("<2I8x6f", head, 0, len(forms), start, 0, 0, 0, 1, 2, 3)
+    return bytes(head + table + bytes(8)) + body
+
+
+def test_the_simpler_forms_of_a_model():
+    two = [[(b"wall.dds", 4, (0, 1, 2, 2, 3, 0)), (b"plain.dds", 3,
+                                                  (0, 1, 2))],
+           [(b"wall.dds", 3, (0, 1, 2)), (b"hidden.dds", 3, (0, 2, 1)),
+            (b"plain.dds", 3, (2, 1, 0))]]
+    full = whole("other.dds", "wall.dds", "hidden.dds", "plain.dds")
+    # the end of an older, longer name can still be there
+    for old in (b"", b"xx_n.dds\0"):
+        a, b = SF.read_simpler(simpler(*two, old=old), full, _PAMI)
+        assert a.size == b.size == (1, 2, 3)
+        assert [(x.picture, x.first, x.count) for x in a.parts] == [
+            ("a/wall.dds", 0, 6), ("", 6, 3)]
+        assert array("I", b.index).tolist() == [0, 1, 2, 8, 7, 6]
+    # a part without a name in the .pami: it is the one at the same place in
+    # the whole model, not in the simpler form
+    odd = whole("wall.dds", "hidden.dds", "deep.dds", "odd.dds")
+    a, = SF.read_simpler(simpler([(b"odd.dds", 3, (0, 1, 2))]), odd, _PAMI)
+    assert a.parts[0].kind == "Stone"
+    good = simpler(*two)
+    for bad in (b"", good[:300], good[:-6], b"\1" + good[1:],
+                good.replace(b"plain.dds", b"plain.xxx")):
+        with pytest.raises((ValueError, struct.error)):
+            SF.read_simpler(bad, full, _PAMI)
+
+
+def test_what_a_heap_of_models_takes_up():
+    def row(x, z, big=1.):
+        return (big, 0, 0, x, 0, big, 0, 0, 0, 0, big, z)
+    m = SF.Model((0, 0, 0), (2, 2, 2), 20, b"", b"", ())
+    low, high = camp_gl._takes_up(m, [row(0, 0), row(10, 0, 2.)])
+    assert low[0] <= 0 and high[0] >= 14 and high[1] >= 4 and low[2] <= 0
+    assert high[0] < 17
+    rows = [row(x, 0) for x in range(0, 200, 5)]
+    heaps = camp_gl._near_each_other(rows)
+    assert len(heaps) == 4 and sorted(r for h in heaps for r in h) == rows
+    assert camp_gl._near_each_other(rows[:5]) == [rows[:5]]
 
 
 @pytest.mark.parametrize("data", [b"", b"PAR ", b"nothing at all" * 200,
@@ -96,13 +166,20 @@ def test_the_real_camps(cat, name):  # noqa: F811
         assert all(a < b for a, b in zip(low, high, strict=True)), what
         mid = [(a + b) / 2 for a, b in zip(low, high, strict=True)]
         assert max(map(abs, mid)) < CS.WIDE / 2, what
-        assert low[1] - 3 <= s.height(mid[0], mid[2]) <= high[1] + 3, what
+        # some stand on rocks, ten metres over the land
+        assert low[1] - 10 <= s.height(mid[0], mid[2]) <= high[1] + 3, what
     used = {p for of in s.spots.values() for x in of for p in x}
     assert used | set(s.around) == set(s.models)
     for m in s.models.values():
         most = len(m.corners) // m.stride
         assert max(array("I", m.index), default=0) < most
         assert all(x.first + x.count <= len(m.index) // 4 for x in m.parts)
+    # each has a picture, a colour of its own, or is water
+    assert not [p for p, m in s.models.items() for x in m.parts
+                if "/cliff/" in p and x.picture not in s.pictures]
+    assert sum(len(x) for p, x in s.around.items() if "/cliff/" in p) > 1000
+    # those far away are shown in a simpler form
+    assert sum("#" in p for p in s.around) > 50
     with pytest.raises(LoadCancelled):
         CS.load_scene(cat, name, lambda: True)
 
@@ -426,6 +503,62 @@ def thing(name, *inside):
     kind = type("T", (), {"name": name, "fields": (),
                           "index": {"_childSceneObjects": 0}})
     return CS.Obj(kind, [SF.ObjList(list(inside))], b"1")
+
+
+def part(id_, **of):
+    """One of the lists of a file, with these fields."""
+    names = [type("F", (), {"name": n}) for n in of]
+    kind = type("T", (), {"name": "x", "fields": names, "index": {
+        n: i for i, n in enumerate(of)}})
+    return CS.Obj(kind, list(of.values()), id_)
+
+
+def test_rocks_that_were_put_down_as_one():
+    def file(path):
+        return part(b"", _path=path.encode())
+
+    def at(*xs):
+        return b"".join(struct.pack("<10f", 1, 1, 1, 0, 0, 0, 1, x, 0, 0)
+                        for x in xs)
+
+    def rocks(*of, gone=()):
+        many = SF.ObjList(list(of))
+        many.gone = gone
+        return part(b"c", _meshGroupInfo=many)
+
+    def shown(have):
+        t = CS._Thing()
+        t.parts[b"c"] = have
+        return [(p, x[2][0]) for p, x in CS._World(Files())._models(
+            t, CS._HERE)]
+    have: dict = {}
+    name = "_staticMeshInstanceFileName"
+    CS._World._part(have, rocks(
+        part(b"1", **{name: file("A/Cliff.pami"), "_transforms": at(1, 5)}),
+        part(b"2", **{name: file("a/bush.pat"), "_transforms": at(7)}),
+        part(b"3", **{name: file("a/captureonly.pami"),
+                      "_transforms": at(9)})))
+    every = [("a/cliff.pami", 1), ("a/cliff.pami", 5), ("a/bush.pat", 7)]
+    assert shown(have) == every
+    # where it is used, only what is different is said of them
+    CS._World._part(have, rocks(part(b"1", _ignoreCollisionMasks=3)))
+    assert shown(have) == every
+    CS._World._part(have, rocks(part(b"2", _transforms=at(8)), gone=(b"1",)))
+    assert shown(have) == [("a/bush.pat", 8)]
+
+
+@pytest.mark.parametrize("start", [b"", b"\xef\xbb\xbf\r\n"])
+def test_a_small_file_that_is_locked(monkeypatch, start):
+    from types import SimpleNamespace as N
+
+    from cdse.archive import paz_read
+    from cdse.archive.paz_crypto import decrypt
+    plain = start + b"<StaticMeshInstance Version=\"1\">"
+    files = CS._Files.__new__(CS._Files)
+    files._at = {"a/pond.pami": N(data=decrypt(plain, "pond.pami")),
+                 "a/rock.pami": N(data=plain)}
+    monkeypatch.setattr(paz_read, "_extract_from_paz", lambda e: e.data)
+    assert files.get("A/Pond.pami") == files.get("a/rock.pami") == plain
 
 
 def test_a_prefab_in_itself_ends(monkeypatch):

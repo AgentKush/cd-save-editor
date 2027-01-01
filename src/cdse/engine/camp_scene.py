@@ -16,7 +16,7 @@ import re
 import struct
 from array import array
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,9 @@ _SQUARE = 256
 #: how far around what is at the camp there is more, in metres, and how near
 #: something small has to be
 _FAR, _NEAR, _SMALL = 75, 10, 1.6
+#: how far away from the camp a model is shown in a simpler form, and how many
+#: triangles one has to have for it
+_SIMPLER, _MANY_SIDES = (20, 40, 60), 200
 #: what only the game's makers see, and what moves
 _UNSEEN = re.compile(r"/system/|captureonly|^effect/|housing_shield")
 
@@ -54,10 +57,8 @@ Vec = tuple[float, ...]
 Place = tuple[Vec, Vec, Vec]
 #: the three rows of four numbers that put a corner where it belongs
 Rows = tuple[float, ...]
-#: what the game's makers formed for one place, such as the body of a pond
-_FORMED = "/hda/"
-#: what stands on the land by itself
-_WILD = re.compile(r"\.pat$|/tree|stump|rock|stone_|cliff|bush")
+#: where a part has the rocks that were put down as one
+_MANY = "_meshGroupInfo"
 #: far more than there is in any place of the game
 _MOST_THINGS = 300_000
 _HERE: Place = ((1., 1., 1.), (0., 0., 0., 1.), (0., 0., 0.))
@@ -142,12 +143,17 @@ class _Files:
             raise ValueError("no places")
 
     def get(self, path: str) -> bytes | None:
+        from cdse.archive.paz_crypto import decrypt
         from cdse.archive.paz_read import _extract_from_paz
         go_on()
         e = self._at.get(path.lower())
         if e is None:
             return None
-        return bytes(_extract_from_paz(e))
+        data = bytes(_extract_from_paz(e))
+        if path.lower().endswith(".pami") and b"<StaticMesh" not in data[:99]:
+            # some small ones are locked, and too short to be seen as that
+            data = decrypt(data, path.lower().rpartition("/")[2])
+        return data
 
     def squares(self, at: Iterable[tuple[int, int]]) -> list[str]:
         """The places of these squares of the land, but for what is inside of
@@ -190,6 +196,16 @@ def _place(raw: bytes | None) -> Place | None:
 def _of(o: Obj, name: str) -> Any:
     i = o.type.index.get(name)
     return None if i is None else o.values[i]
+
+
+def _model_of(part: Mapping[str, Any]) -> str:
+    """The model that is shown there, or ""."""
+    file = part.get("_staticMeshInstanceFileName")
+    path = _of(file, "_path") if file is not None else None
+    if isinstance(path, bytes):
+        path = path.decode("utf-8", "replace")
+    path = (path or "").lower()
+    return "" if _UNSEEN.search(path) else path
 
 
 class _Thing:
@@ -243,14 +259,33 @@ class _World:
                 have.pop(i, None)
             for c in new.items:
                 if have is t.parts:
-                    have.setdefault(c.id, {}).update(
-                        (f.name, v) for f, v in zip(
-                            c.type.fields, c.values, strict=True)
-                        if v is not None)
+                    self._part(have.setdefault(c.id, {}), c)
                 elif c.id in have:
                     self._over(have[c.id], c)
                 else:
                     have[c.id] = self._thing(c)
+
+    @staticmethod
+    def _part(have: dict[str, Any], c: Obj) -> None:
+        """Change what ``c`` says of a part. Many rocks that were put down as
+        one are a list in it, of which it may say only what is different."""
+        for f, v in zip(c.type.fields, c.values, strict=True):
+            if v is None:
+                continue
+            if f.name != _MANY:
+                have[f.name] = v
+                continue
+            many = have.setdefault(_MANY, {})
+            gone = getattr(v, "gone", ())
+            if gone is None:
+                many.clear()
+            for i in gone or ():
+                many.pop(i, None)
+            for g in v.items:
+                many.setdefault(g.id, {}).update(
+                    (k.name, x) for k, x in zip(
+                        g.type.fields, g.values, strict=True)
+                    if x is not None)
 
     def _thing(self, o: Obj) -> _Thing:
         go_on()
@@ -272,13 +307,14 @@ class _World:
     def _models(self, t: _Thing, at: Place) -> Iterator[tuple[str, Place]]:
         at = _after(at, t.at) if t.at else at
         for part in t.parts.values():
-            file = part.get("_staticMeshInstanceFileName")
-            path = _of(file, "_path") if file is not None else None
-            if isinstance(path, bytes):
-                path = path.decode("utf-8", "replace")
-            if path and not _UNSEEN.search(path := path.lower()):
+            if path := _model_of(part):
                 more = _place(part.get("_offsetTransform"))
                 yield path, _after(at, more) if more else at
+            for one in part.get(_MANY, {}).values():
+                if path := _model_of(one):
+                    raw = one.get("_transforms") or b""
+                    for i in range(0, len(raw) - 39, 40):
+                        yield path, _after(at, _place(raw[i:i + 40]))
         for c in t.inside.values():
             yield from self._models(c, at)
 
@@ -433,24 +469,21 @@ def _build(files: _Files, name: str) -> Scene:
 
     models: dict[str, SF.Model | None] = {}
 
+    def body(path: str, text: str) -> str:
+        """The file with the corners that ``path`` is about."""
+        at = re.search(r'<StaticMesh Path="([^"]+)"', text)
+        return at[1] if at else path[:-1]
+
     def model(path: str) -> SF.Model | None:
         if path not in models:
             models[path] = None
             try:
-                if _FORMED in path:
-                    data = files.get(path.removesuffix("i"))
-                    if data is not None:
-                        m = SF.read_model(data, "")
-                        models[path] = replace(m, parts=tuple(
-                            replace(x, kind="Pond", picture="")
-                            for x in m.parts))
-                elif path.endswith(".pat"):
+                if path.endswith(".pat"):
                     if (data := files.get(path)) is not None:
                         models[path] = SF.read_tree(data)
                 elif (told := files.get(path)) is not None:
                     text = told.decode("utf-8", "replace")
-                    at = re.search(r'<StaticMesh Path="([^"]+)"', text)
-                    data = files.get(at[1] if at else path[:-1])
+                    data = files.get(body(path, text))
                     if data is not None:
                         models[path] = SF.read_model(data, text)
             except LoadCancelled:
@@ -459,24 +492,51 @@ def _build(files: _Files, name: str) -> Scene:
                 logger.info("camp: a model not read: %s", type(e).__name__)
         return models[path]
 
+    simpler: dict[str, list[SF.Model]] = {}
+
+    def from_afar(path: str, m: SF.Model, far: float, big: float) -> str:
+        """That model in the form for so far away, as one of ``models``."""
+        nth = sum(far > x for x in _SIMPLER) + (big < 2 * _SMALL)
+        if not nth or sum(x.count for x in m.parts) < 3 * _MANY_SIDES:
+            return path
+        if path not in simpler:
+            simpler[path] = []
+            try:
+                told = files.get(path) or b""
+                text = told.decode("utf-8", "replace")
+                if path.endswith(".pat"):
+                    small = SF.read_tree(told, 1500)
+                    simpler[path] = [m, small, small]
+                elif (data := files.get((at := body(path, text)) + "lod")
+                      ) is not None:
+                    simpler[path] = SF.read_simpler(
+                        data, files.get(at) or b"", text)
+            except LoadCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 - as it is, then
+                logger.info("camp: no simpler form: %s", type(e).__name__)
+        forms = simpler[path]
+        if not forms:
+            return path
+        nth = min(nth, len(forms)) - 1
+        if forms[nth] is m:
+            return path
+        models[f"{path}#{nth}"] = forms[nth]
+        return f"{path}#{nth}"
+
     def put(many: Iterable[tuple[str, Place]], near: bool
             ) -> dict[str, tuple[Rows, ...]]:
         out: dict[str, list[Rows]] = {}
         for path, at in many:
-            if not near and _FORMED in path:
-                continue
             if (m := model(path)) is None or not m.parts:
                 continue
             if not near:
-                row = _rows(at, middle)
-                if _WILD.search(path):
-                    under = min(c[1] for c in _corners(m, row))
-                    if under > land_height(heights, row[3], row[11]) + 1.5:
-                        continue            # its rock isn't shown
                 big = max(a * abs(b) for a, b in zip(
                     m.size, at[0], strict=True))
-                if big < _SMALL and _away(at[2][0], at[2][2], boxes) > _NEAR:
+                far = _away(at[2][0], at[2][2], boxes)
+                if big < _SMALL and far > _NEAR:
                     continue
+                path = from_afar(path, m, far, big)
             out.setdefault(path, []).append(_rows(at, middle))
         return {p: tuple(x) for p, x in out.items()}
 
@@ -509,7 +569,9 @@ def _build(files: _Files, name: str) -> Scene:
     for group, most in ((own, 512), (set(beside) - own, 256)):
         for path in sorted(group):
             for part in models[path].parts:
-                picture(part.picture, most)
+                # the rocks are big, and there are few pictures of them
+                picture(part.picture, 1024 if part.kind == "TerrainMesh"
+                        else most)
                 picture(part.bumps, 256)
     bounds = {}
     for what, of in placed.items():
@@ -522,6 +584,12 @@ def _build(files: _Files, name: str) -> Scene:
                   and s - 2 <= middle[2] - c[2] <= n + 2]
         x, z = (w + e) / 2 - middle[0], middle[2] - (s + n) / 2
         ground = land_height(heights, x, z)
+        # some stand on rocks, high over the land
+        feet = sorted(r[7] for x in of[:1] for rows in x.values()
+                      for r in rows if w <= r[3] + middle[0] <= e
+                      and s <= middle[2] - r[11] <= n)
+        if feet and abs(feet[len(feet) // 2] - ground) > 1.5:
+            ground = feet[len(feet) // 2]
         high = max(inside, default=ground + 3)
         bounds[what] = (
             (w - middle[0], min(ground, high - 1), middle[2] - n),

@@ -259,7 +259,7 @@ def _materials(text: str) -> Iterator[tuple[str, dict[str, Any]]]:
             "solid": float(_value(one, "_opacity") or 1)}
         if len(tint) == 3:
             of["tint"] = tuple(float(x) ** 2.2 for x in tint)
-        if not of["picture"]:
+        elif not of["picture"]:
             r = re.search(r'RepresentColor x="([\d.]+)" y="([\d.]+)" '
                           r'z="([\d.]+)"', one)
             of["tint"] = tuple(float(x) ** 2.2 for x in r.groups()) \
@@ -279,24 +279,93 @@ def read_model(data: bytes, materials: str) -> Model:
     if packed:
         import lz4.block
         body = lz4.block.decompress(body, uncompressed_size=long)
+    rows = _rows(data, many)
+    return _model(lo, size, rows, body, _told(rows, materials))
+
+
+def _rows(data: bytes, many: int) -> list[tuple[tuple[int, ...], str]]:
+    """The parts of a ``.pam``, with the name of what is on each."""
     rows = []
     for at in range(1040, 1040 + 536 * many, 536):
         end = data.index(b"\0", at + 16)
         rows.append((struct.unpack_from("<4I", data, at),
                      data[at + 16:end].decode("latin-1").lower()))
-    corners, indices = (sum(r[i] for r, _n in rows) for i in (0, 1))
-    if not corners or len(body) != 20 * corners + 2 * indices:
-        raise ValueError("not a model as they are known")
-    short = array("H", body[20 * corners:])
+    return rows
+
+
+def _told(rows: list[tuple[tuple[int, ...], str]], materials: str
+          ) -> list[dict[str, Any]]:
+    """What the ``.pami`` says of each part: by its name, or else the one at
+    the same place."""
     have = list(_materials(materials))
     named: dict[str, dict[str, Any]] = {}
     for name, of in have:
         named.setdefault(name, of)
+    return [named.get(name.removesuffix(".dds")) or (
+        have[i][1] if i < len(have) else {})
+        for i, (_row, name) in enumerate(rows)]
+
+
+_NAME = re.compile(rb"[\x20-\x7e]{1,255}?\.dds\0")
+
+
+def read_simpler(data: bytes, full: bytes, materials: str) -> list[Model]:
+    """The simpler forms of a model for when it is far away, out of its
+    ``.pamlod``: each has about half of what the one before it has, and often
+    fewer parts, so ``full`` (the ``.pam``) says which is which. Raises
+    ``ValueError`` or ``struct.error`` for what isn't one."""
+    many, start = struct.unpack_from("<2I", data)
+    lo, size = _between(data, 16)
+    table = data.rfind(struct.pack("<I", start), 0, min(start, len(data)))
+    if not 0 < many < 16 or table < 92:
+        raise ValueError("not the simpler forms of a model")
+    forms: list[list[tuple[tuple[int, ...], str]]] = []
+    left, have = 0, (0, 0)
+    for m in _NAME.finditer(data, 108, table):
+        row = struct.unpack_from("<4I", data, m.start() - 16)
+        if not left:                        # the next one begins
+            nth, parts = struct.unpack_from("<2I", data, m.start() - 24)
+            if row[2:] != (0, 0) or not 0 < parts < 1000 \
+                    or nth not in (len(forms) + 1, many):
+                continue
+            forms.append([])
+            left, have = parts, (0, 0)
+        if row[2:] != have:
+            continue                        # only what is left of a name
+        have = have[0] + row[0], have[1] + row[1]
+        forms[-1].append((row, m[0][:-1].decode("latin-1").lower()))
+        left -= 1
+    if left or len(forms) != many:
+        raise ValueError("not the simpler forms of a model")
+    whole = _rows(full, struct.unpack_from("<I", full, 16)[0])
+    named: dict[str, list[dict[str, Any]]] = {}
+    for (_row, name), of in zip(whole, _told(whole, materials), strict=True):
+        named.setdefault(name, []).append(of)
+    out = []
+    for i, rows in enumerate(forms):
+        at, long = struct.unpack_from("<2I", data, table + 12 * i)
+        seen: dict[str, int] = {}
+        told = []
+        for _row, name in rows:
+            if name not in named:
+                raise ValueError("a part the model doesn't have")
+            k = seen[name] = seen.get(name, -1) + 1
+            told.append(named[name][min(k, len(named[name]) - 1)])
+        out.append(_model(lo, size, rows, data[at:at + long], told))
+    return out
+
+
+def _model(lo: tuple[float, ...], size: tuple[float, ...],
+           rows: list[tuple[tuple[int, ...], str]], body: bytes,
+           told: list[dict[str, Any]]) -> Model:
+    corners, indices = (sum(r[i] for r, _n in rows) for i in (0, 1))
+    if not corners or len(body) != 20 * corners + 2 * indices:
+        raise ValueError("not a model as they are known")
+    short = array("H", body[20 * corners:])
     index, parts = array("I"), []
-    for i, ((mine, n, first, at), name) in enumerate(rows):
-        of = named.get(name.removesuffix(".dds")) or (
-            have[i][1] if i < len(have) else {})
-        if "norender" in name or of.get("kind") == "NoRender":
+    for ((mine, n, first, at), name), of in zip(rows, told, strict=True):
+        # the inside of a pond is there to swim in
+        if "norender" in name or of.get("kind") in ("NoRender", "WaterVolume"):
             continue
         some = short[at:at + n]
         if len(some) != n or n and max(some) >= mine:

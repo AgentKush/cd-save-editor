@@ -25,7 +25,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from cdse.engine.camp_plan import CAMP, TRAINING
-from cdse.engine.camp_scene import Scene, land_height
+from cdse.engine.camp_scene import Scene
 from cdse.gui.pages import camp_gl
 from cdse.gui.pages.camp_canvas import _INK, _LAND, CAN, NEW, NOT, Mark
 from cdse.gui.pages.camp_gl import Look, Painter3D
@@ -181,7 +181,13 @@ class Camp3D(QWidget):
         self._again()
 
     def _land(self, x: float, z: float) -> float:
-        return land_height(self.scene.heights, x, z)
+        """How high it is there. Some spots are on rocks over the land."""
+        land = self.scene.height
+        return max([land(x, z), *(
+            low[1] for low, high in self.scene.boxes.values()
+            if low[0] <= x <= high[0] and low[2] <= z <= high[2]
+            and low[1] > 1.5 + land((low[0] + high[0]) / 2,
+                                    (low[2] + high[2]) / 2))])
 
     def eye(self) -> QVector3D:
         y, s = math.radians(self.yaw), math.radians(self.steep)
@@ -299,7 +305,7 @@ class Camp3D(QWidget):
                         .26 if not mark.shown else .34, (.8, .8, .8, .25))
         return out
 
-    def _plots(self) -> list[tuple[tuple, tuple]]:
+    def _plots(self) -> list[tuple[tuple, tuple, float]]:
         out = []
         for name, mark in self.marks.items():
             if name not in self.scene.boxes:
@@ -310,7 +316,7 @@ class Camp3D(QWidget):
             a, b = self.scene.boxes[name]
             r, g, c, s = _PLOT.get(mark.how, (*_GOLD, .7))
             out.append(((a[0], a[2], b[0], b[2]),
-                        (r, g, c, s if on else .6 * s)))
+                        (r, g, c, s if on else .6 * s), a[1] - 3))
         return out
 
     # -- what the player does ---------------------------------------------------

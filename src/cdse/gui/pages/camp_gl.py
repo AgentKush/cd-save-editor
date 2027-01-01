@@ -7,9 +7,11 @@ that can't; ``camp_3d`` has the widget that shows the pictures.
 from __future__ import annotations
 
 import logging
+import math
+import re
 import struct
 from array import array
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QSize
@@ -33,7 +35,7 @@ from PySide6.QtOpenGL import (
 )
 from shiboken6 import VoidPtr
 
-from cdse.engine.camp_scene import GRASS, POINTS, SOIL, Picture, Scene
+from cdse.engine.camp_scene import GRASS, POINTS, SOIL, Picture, Rows, Scene
 from cdse.engine.scene_file import Model, Part
 
 logger = logging.getLogger(__name__)
@@ -112,7 +114,7 @@ uniform vec4 wash; uniform float there;
 // whether the card mixes what is half there by itself
 uniform int soft;
 // the plots: west, north, east and south side, and their colours
-uniform vec4 plots[8], inks[8]; uniform int many;
+uniform vec4 plots[8], inks[8]; uniform float lows[8]; uniform int many;
 const vec3 W = vec3(.3, .59, .11);
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 float noise() {
@@ -124,8 +126,11 @@ float lit() {
   if (any(lessThan(s, vec3(0))) || any(greaterThan(s, vec3(1)))) return 1.;
   float r = 0.;
   vec2 d = 1.3 / vec2(textureSize(shade, 0));
+  // turned a little at each point, or leaves make a pattern
+  float q = noise() * 6.2832;
+  mat2 m = mat2(cos(q), sin(q), -sin(q), cos(q));
   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-    r += texture(shade, s.xy + d * vec2(i, j)).r + .0009 < s.z ? 0. : 1.;
+    r += texture(shade, s.xy + d * (m * vec2(i, j))).r + .0009 < s.z ? 0. : 1.;
   return r / 9.;
 }
 vec3 look(sampler2D t, vec2 u) {
@@ -154,7 +159,7 @@ vec3 grid(vec3 c) {
   for (int i = 0; i < many; i++) {
     vec2 a = wp.xz - plots[i].xy, b = plots[i].zw - wp.xz;
     float e = min(min(a.x, a.y), min(b.x, b.y));
-    if (e < 0.) continue;
+    if (e < 0. || wp.y < lows[i]) continue;
     float px = max(fwidth(wp.x), fwidth(wp.z));
     vec2 f = abs(fract(a - .5) - .5);
     float line = 1. - smoothstep(.02, .02 + 1.5 * px, min(f.x, f.y));
@@ -171,10 +176,15 @@ void main() {
   if (kind == 2) { colour = vec4(gl_FragCoord.z, 0, 0, 1); return; }
   c.rgb = lin(c.rgb) * mix(tint, vec3(dot(tint, W)), .3);
   vec3 n = normalize(nn), v = normalize(eye - wp);
-  bool wet = kind == 3 || kind == 7 && abs(n.y) > .6;
-  if (kind == 7)
-    c = vec4(wet ? vec3(.035, .075, .07) : land(wp, n), 1);
+  bool wet = kind == 3;
   if (kind == 4 || kind == 5) c = vec4(land(wp, n), 1);
+  // a rock with what grows on top of it
+  if (kind == 7) {
+    vec3 w = pow(abs(n), vec3(4.));
+    float fine = dot(around_(soil, wp, w / (w.x + w.y + w.z), 1.7), W);
+    c = vec4(mix(c.rgb * mix(1., clamp(fine, .3, 1.8), .55), land(wp, n),
+                 smoothstep(.72, .9, n.y)), 1);
+  }
   if (kind == 6) {
     // what is between the eye and the camp must not hide it
     float d = length(eye - wp) / length(eye - middle);
@@ -207,7 +217,7 @@ void main() {
   r = pow(r * 1.3, vec3(1. / 2.2));
   r = mix(vec3(dot(r, W)), r, .97);
   r = mix(r, r * r * (3. - 2. * r), .35);
-  if (kind == 5) r = grid(r);
+  if (kind == 4 || kind == 5 || kind == 7) r = grid(r);
   r = mix(r, wash.rgb, wash.a);
   colour = vec4(r, kind == 6 || there < 1. ? seen : c.a * solid);
 }
@@ -222,6 +232,7 @@ _FORMS = {
     "bc7": (QOpenGLTexture.TextureFormat.RGB_BP_UNorm, "bptc")}
 _OVER = "MeshDecal", "Translucent", "WaterPool", "Liquid"
 _WATER = "WaterPool", "Liquid"
+_STONE = re.compile(r"rock|cliff|stone|munmu|/ma_cd_cave")
 _SKY = QVector3D(.60, .69, .80)
 _DEPTH, _BLEND, _COVER = 0x0B71, 0x0BE2, 0x809E
 _SHADE = 4096
@@ -232,7 +243,6 @@ class _Shape:
     """A model on the card."""
 
     of: Model
-    vao: QOpenGLVertexArrayObject
     keep: tuple[QOpenGLBuffer, QOpenGLBuffer]
 
 
@@ -246,13 +256,70 @@ class Look:
     wash: tuple[float, float, float, float] = (0., 0., 0., 0.)
 
 
+@dataclass(frozen=True)
+class _Bit:
+    """A part of a model with all that the card has to be told for it."""
+
+    picture: QOpenGLTexture
+    bumps: QOpenGLTexture
+    bump: float
+    tint: tuple[float, float, float]
+    solid: float
+    cut: float
+    kind: int
+    count: int
+    first: VoidPtr
+
+
+@dataclass(frozen=True)
+class _Row:
+    """A model at the places near each other where it stands."""
+
+    vao: QOpenGLVertexArrayObject
+    places: QOpenGLBuffer
+    many: int
+    form: int
+    lo: tuple[float, ...]
+    size: tuple[float, ...]
+    bits: tuple[_Bit, ...]
+    #: the parts that are drawn after all others
+    over: tuple[_Bit, ...]
+    #: the corners of what all of it takes up
+    low: tuple[float, ...]
+    high: tuple[float, ...]
+
+
 @dataclass
 class _Group:
     """Models that are shown in the same way."""
 
     spot: str
     nth: int
-    rows: list[tuple[str, QOpenGLBuffer, int]] = field(default_factory=list)
+    rows: list[_Row] = field(default_factory=list)
+
+
+def _near_each_other(rows: Sequence[Rows]) -> list[list[Rows]]:
+    """Many of a model go in heaps: one that is out of sight isn't drawn."""
+    if len(rows) < 24:
+        return [list(rows)]
+    heaps: dict[tuple[float, float], list[Rows]] = {}
+    for r in rows:
+        heaps.setdefault((r[3] // 50, r[11] // 50), []).append(r)
+    return list(heaps.values())
+
+
+def _takes_up(m: Model, rows: Sequence[Rows]
+              ) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    mid = [a + b / 2 for a, b in zip(m.low, m.size, strict=True)]
+    half = math.hypot(*m.size) / 2
+    low, high = [math.inf] * 3, [-math.inf] * 3
+    for r in rows:
+        for i in range(3):
+            of = r[4 * i:4 * i + 4]
+            at = sum(a * b for a, b in zip(of, mid, strict=False)) + of[3]
+            far = half * math.hypot(*of[:3])
+            low[i], high[i] = min(low[i], at - far), max(high[i], at + far)
+    return tuple(low), tuple(high)
 
 
 def _vector(v) -> QVector3D:
@@ -328,7 +395,7 @@ class Painter3D:
         self._land_pictures: dict[str, QOpenGLTexture] = {}
         self._sun = QMatrix4x4()
         self._light = QVector3D(.45, .75, .5).normalized()
-        self._weak = False
+        self._look_from(self._sun)
         #: what the shadows were drawn for
         self._shaded: object = None
 
@@ -347,12 +414,12 @@ class Painter3D:
                       *self._land_pictures.values()):
                 t.destroy()
             for s in self._shapes.values():
-                s.vao.destroy()
                 for b in s.keep:
                     b.destroy()
             for g in self._groups:
-                for _n, b, _c in g.rows:
-                    b.destroy()
+                for row in g.rows:
+                    row.vao.destroy()
+                    row.places.destroy()
             self._shade = self._target = None
             self._forget()
             self.scene = None
@@ -392,15 +459,11 @@ class Painter3D:
         for spot, of in (("", (scene.around,)), *scene.spots.items()):
             for nth, models in enumerate(of):
                 g = _Group(spot, nth)
-                for name, rows in models.items():
-                    b = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
-                    b.create()
-                    b.bind()
-                    raw = array("f", [x for r in rows for x in r]).tobytes()
-                    b.allocate(raw, len(raw))
-                    g.rows.append((name, b, len(rows)))
                 self._groups.append(g)
-            yield 1.
+                for name, rows in models.items():
+                    if (shape := self._shapes.get(name)) is not None:
+                        g.rows.extend(self._rows(shape, rows))
+                        yield 1.
         xs = [c[0] for box in scene.boxes.values() for c in box]
         zs = [c[2] for box in scene.boxes.values() for c in box]
         mid = QVector3D((min(xs) + max(xs)) / 2, 0, (min(zs) + max(zs)) / 2)
@@ -455,27 +518,70 @@ class Painter3D:
         return t
 
     def _shape(self, m: Model) -> _Shape:
-        vao = QOpenGLVertexArrayObject()
-        vao.create()
-        vao.bind()
         kinds = QOpenGLBuffer.Type
-        corners, index = (QOpenGLBuffer(k) for k in (
-            kinds.VertexBuffer, kinds.IndexBuffer))
-        for b, raw in ((corners, m.corners), (index, m.index)):
-            b.create()
-            b.bind()
-            b.allocate(raw, len(raw))
-        short, half, byte = 0x1403, 0x140B, 0x1401
-        for at, n, kind, norm, begin in (
-                ((0, 4, short, 1, 0), (1, 2, half, 0, 12),
-                 (6, 4, byte, 1, 8)) if m.tree else
-                ((0, 4, short, 1, 0), (1, 2, half, 0, 8),
-                 (2, 2, short, 1, 12))):
-            self.gl.glEnableVertexAttribArray(at)
-            self.gl.glVertexAttribPointer(at, n, kind, norm, m.stride,
-                                          VoidPtr(begin))
-        vao.release()
-        return _Shape(m, vao, (corners, index))
+        self._bare.bind()       # an index needs one that is bound
+        try:
+            return _Shape(m, (self._buffer(kinds.VertexBuffer, m.corners),
+                              self._buffer(kinds.IndexBuffer, m.index)))
+        finally:
+            self._bare.release()
+
+    @staticmethod
+    def _buffer(kind: QOpenGLBuffer.Type, raw: bytes) -> QOpenGLBuffer:
+        b = QOpenGLBuffer(kind)
+        b.create()
+        b.bind()
+        b.allocate(raw, len(raw))
+        return b
+
+    def _rows(self, shape: _Shape, rows: Sequence[Rows]) -> Iterator[_Row]:
+        gl, m = self.gl, shape.of
+        bits: dict[bool, list[_Bit]] = {False: [], True: []}
+        for x in m.parts:
+            over = x.kind in _OVER
+            bits[over].append(self._bit(x, over))
+        for heap in _near_each_other(rows):
+            vao = QOpenGLVertexArrayObject()
+            vao.create()
+            vao.bind()
+            for b in shape.keep:
+                b.bind()
+            short, half, byte = 0x1403, 0x140B, 0x1401
+            for at, n, kind, norm, begin in (
+                    ((0, 4, short, 1, 0), (1, 2, half, 0, 12),
+                     (6, 4, byte, 1, 8)) if m.tree else
+                    ((0, 4, short, 1, 0), (1, 2, half, 0, 8),
+                     (2, 2, short, 1, 12))):
+                gl.glEnableVertexAttribArray(at)
+                gl.glVertexAttribPointer(at, n, kind, norm, m.stride,
+                                         VoidPtr(begin))
+            places = self._buffer(
+                QOpenGLBuffer.Type.VertexBuffer,
+                array("f", [x for r in heap for x in r]).tobytes())
+            for i in range(3):
+                gl.glEnableVertexAttribArray(3 + i)
+                gl.glVertexAttribPointer(3 + i, 4, 0x1406, 0, 48,
+                                         VoidPtr(16 * i))
+                gl.glVertexAttribDivisor(3 + i, 1)
+            vao.release()
+            yield _Row(vao, places, len(heap), int(m.tree), tuple(m.low),
+                       tuple(m.size), tuple(bits[False]), tuple(bits[True]),
+                       *_takes_up(m, heap))
+
+    def _bit(self, part: Part, over: bool) -> _Bit:
+        own = self._land_pictures
+        bumps = self._pictures.get(part.bumps)
+        # the game's sun isn't as strong on stone
+        k = .5 if _STONE.search(part.picture) else 1.
+        return _Bit(
+            self._pictures.get(part.picture) or own["white"],
+            bumps or own["flat"], 1. if bumps else 0.,
+            tuple(k * x for x in part.tint), part.solid if over else 1.,
+            .02 if over else .4 if part.holes else 0.,
+            3 if part.kind in _WATER else 6 if part.kind == "Tree"
+            else 0 if part.kind != "TerrainMesh"
+            else 4 if "_ground_" in part.picture else 7,
+            part.count, VoidPtr(4 * part.first))
 
     # -- drawing ------------------------------------------------------------
 
@@ -514,63 +620,78 @@ class Painter3D:
         if not shadow:
             plots = plots[:8]
             self._set(p, "many", len(plots))
-            for i, (box, ink) in enumerate(plots):
-                self._set(p, f"plots[{i}]", QVector4D(*box))
-                self._set(p, f"inks[{i}]", QVector4D(*ink))
+            for q in (p, self._things):
+                q.bind()
+                for i, (box, ink, low) in enumerate(plots):
+                    self._set(q, f"plots[{i}]", QVector4D(*box))
+                    self._set(q, f"inks[{i}]", QVector4D(*ink))
+                    self._set(q, f"lows[{i}]", float(low))
+            p.bind()
         self._land_pictures["white"].bind(0)
         self._land_pictures["high"].bind(6)
         self._bare.bind()
         self.gl.glDrawArrays(4, 0, 6 * (POINTS - 1) ** 2)
         self._bare.release()
 
-    def _draw_part(self, part: Part, many: int, shadow: bool, over: bool
-                   ) -> None:
-        p, own = self._things, self._land_pictures
-        water = part.kind in _WATER
-        (self._pictures.get(part.picture) or own["white"]).bind(0)
-        kind = 2
-        if not shadow:
-            bumps = self._pictures.get(part.bumps)
-            (bumps or own["flat"]).bind(1)
-            self._set(p, "bump", 1. if bumps else 0.)
-            self._set(p, "tint", _vector(part.tint))
-            self._set(p, "solid", part.solid if over else 1.)
-            kind = 3 if water else 4 if part.kind == "TerrainMesh" \
-                else 6 if part.kind == "Tree" \
-                else 7 if part.kind == "Pond" else 0
-        self._set(p, "cut", .02 if over else .4 if part.holes else 0.)
-        self._set(p, "kind", kind)
-        # leaves go softly where they are faded out
-        (self.gl.glEnable if kind == 6 and not self._weak
-         else self.gl.glDisable)(_COVER)
-        self.gl.glDrawElementsInstanced(4, part.count, 0x1405,
-                                        VoidPtr(4 * part.first), many)
+    def _put(self, name: str, value: float | tuple) -> None:
+        """Like :meth:`_set` for the models, but only when it is new: there
+        are thousands of parts, and this is what takes the time."""
+        if self._now.get(name) == value:
+            return
+        self._now[name] = value
+        if isinstance(value, tuple):
+            value = (QVector3D if len(value) == 3 else QVector4D)(*value)
+        self._set(self._things, name, value)
+
+    def _bind(self, unit: int, t: QOpenGLTexture) -> None:
+        if self._now.get(unit) is not t:
+            self._now[unit] = t
+            t.bind(unit)
 
     def _draw_group(self, g: _Group, look: Look, shadow: bool, over: bool
                     ) -> None:
-        gl, p = self.gl, self._things
-        self._weak = look.there < 1
-        self._set(p, "there", look.there)
-        self._set(p, "wash", QVector4D(*look.wash))
-        for name, rows, many in g.rows:
-            shape = self._shapes.get(name)
-            parts = [x for x in shape.of.parts
-                     if (x.kind in _OVER) == over] if shape else ()
-            if not parts:
+        gl, put, weak = self.gl, self._put, look.there < 1
+        put("there", look.there)
+        put("wash", tuple(look.wash))
+        for row in g.rows:
+            bits = row.over if over else row.bits
+            if not bits or not self._in_sight(row):
                 continue
-            shape.vao.bind()
-            rows.bind()
-            for i in range(3):
-                gl.glEnableVertexAttribArray(3 + i)
-                gl.glVertexAttribPointer(3 + i, 4, 0x1406, 0, 48,
-                                         VoidPtr(16 * i))
-                gl.glVertexAttribDivisor(3 + i, 1)
-            self._set(p, "form", int(shape.of.tree))
-            self._set(p, "lo", _vector(shape.of.low))
-            self._set(p, "size", _vector(shape.of.size))
-            for part in parts:
-                self._draw_part(part, many, shadow, over)
-            shape.vao.release()
+            row.vao.bind()
+            put("form", row.form)
+            put("lo", row.lo)
+            put("size", row.size)
+            for x in bits:
+                self._bind(0, x.picture)
+                if not shadow:
+                    self._bind(1, x.bumps)
+                    put("bump", x.bump)
+                    put("tint", x.tint)
+                    put("solid", x.solid)
+                put("cut", x.cut)
+                put("kind", 2 if shadow else x.kind)
+                # leaves go softly where they are faded out
+                soft = x.kind == 6 and not weak and not shadow
+                if self._now.get("soft edges") != soft:
+                    self._now["soft edges"] = soft
+                    (gl.glEnable if soft else gl.glDisable)(_COVER)
+                gl.glDrawElementsInstanced(4, x.count, 0x1405, x.first,
+                                           row.many)
+
+    def _look_from(self, vp: QMatrix4x4) -> None:
+        """What is drawn from here on is seen like this."""
+        self._now: dict[object, object] = {}
+        r = [vp.row(i) for i in range(4)]
+        self._sides = [(v.x(), v.y(), v.z(), v.w()) for v in (
+            r[3] + r[0], r[3] - r[0], r[3] + r[1], r[3] - r[1], r[3] + r[2])]
+
+    def _in_sight(self, row: _Row) -> bool:
+        (a, b, c), (d, e, f) = row.low, row.high
+        for x, y, z, w in self._sides:
+            if x * (d if x > 0 else a) + y * (e if y > 0 else b) \
+                    + z * (f if z > 0 else c) + w < 0:
+                return False
+        return True
 
     def _draw(self, looks: Mapping[tuple[str, int], Look], shadow: bool
               ) -> None:
@@ -620,7 +741,8 @@ class Painter3D:
     def paint(self, size: QSize, vp: QMatrix4x4, eye: QVector3D,
               middle: QVector3D, fog: float,
               looks: Mapping[tuple[str, int], Look],
-              plots: list[tuple[tuple, tuple]], smooth: bool = True) -> QImage:
+              plots: list[tuple[tuple, tuple, float]], smooth: bool = True
+              ) -> QImage:
         """What is seen from ``eye``, or an empty picture when the card
         doesn't answer."""
         if self.scene is None or not self.begin():
@@ -647,6 +769,7 @@ class Painter3D:
                                  lambda: self._draw_land(True, [])),
                                 (self._things,
                                  lambda: self._draw(looks, True))):
+                    self._look_from(self._sun)
                     self._common(p, self._sun, eye, middle, fog)
                     draw()
                 self._shade.release()
@@ -670,7 +793,9 @@ class Painter3D:
             self._common(self._ground, vp, eye, middle, fog)
             self._draw_land(False, plots)
             self._common(self._things, vp, eye, middle, fog)
+            self._set(self._things, "many", min(8, len(plots)))
             self._set(self._things, "soft", int(smooth))
+            self._look_from(vp)
             self._draw(looks, False)
             self._draw_weakly(looks)
             gl.glDisable(_COVER)
