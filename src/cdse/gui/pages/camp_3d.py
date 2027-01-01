@@ -66,6 +66,7 @@ class Camp3D(QWidget):
         self._loads: Iterator[float] | None = None
         self._picture = QImage()
         self._stale = True
+        self._ratio = 0.0                   # of the screen it is drawn for
         self._over = ""
         self.yaw, self.steep, self.far = 30., 40., 90.
         self.at = QVector3D()
@@ -436,7 +437,7 @@ class Camp3D(QWidget):
 
     def _draw(self) -> None:
         """A new picture of it."""
-        k = self.devicePixelRatioF()
+        k = self._ratio = self.devicePixelRatioF()
         quick = self._rest.isActive() and self._took > _SLOW / 1000
         if quick:
             k *= .5
@@ -462,7 +463,7 @@ class Camp3D(QWidget):
                        Qt.AlignmentFlag.AlignCenter
                        | Qt.TextFlag.TextWordWrap, self.says)
             return
-        if self._stale:
+        if self._stale or self._ratio != self.devicePixelRatioF():
             self._draw()
             if self._picture.isNull():
                 QTimer.singleShot(0, self.failed.emit)

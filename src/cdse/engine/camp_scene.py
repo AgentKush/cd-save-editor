@@ -58,6 +58,8 @@ Rows = tuple[float, ...]
 _FORMED = "/hda/"
 #: what stands on the land by itself
 _WILD = re.compile(r"\.pat$|/tree|stump|rock|stone_|cliff|bush")
+#: far more than there is in any place of the game
+_MOST_THINGS = 300_000
 _HERE: Place = ((1., 1., 1.), (0., 0., 0., 1.), (0., 0., 0.))
 
 
@@ -126,11 +128,16 @@ def land_height(heights: array, x: float, z: float) -> float:
 class _Files:
     def __init__(self, catalog: Catalog):
         self._at: dict[str, Any] = {}
+        there: dict[str, bool] = {}         # a backup may be without some
         for root in catalog._roots:
             for group in _GROUPS:
                 go_on()
                 for e in _pamt_entries(root, group):
-                    self._at.setdefault(e.path.lower(), e)
+                    paz = str(e.paz_file)
+                    if paz not in there:
+                        there[paz] = Path(paz).is_file()
+                    if there[paz]:
+                        self._at.setdefault(e.path.lower(), e)
         if not any(p.startswith(_ROOT) for p in self._at):
             raise ValueError("no places")
 
@@ -138,7 +145,7 @@ class _Files:
         from cdse.archive.paz_read import _extract_from_paz
         go_on()
         e = self._at.get(path.lower())
-        if e is None or not Path(e.paz_file).is_file():
+        if e is None:
             return None
         return bytes(_extract_from_paz(e))
 
@@ -201,17 +208,23 @@ class _World:
         self.files = files
         self._prefabs: dict[str, Obj | None] = {}
         self.unread = 0
+        #: what is being put together, from the outside in
+        self._within: list[str] = []
+        self._things = 0
 
     def prefab(self, name: str) -> Obj | None:
         key = name.lower().lstrip("/")
         if key not in self._prefabs:
             self._prefabs[key] = None
-            data = self.files.get(key.replace("object/", "object/bin__/", 1))
             try:
+                data = self.files.get(
+                    key.replace("object/", "object/bin__/", 1))
                 if data is not None:
                     self._prefabs[key] = SF.read_lists(data)[0]
-            except (ValueError, IndexError, struct.error):
-                self.unread += 1            # some lamps and ropes
+            except LoadCancelled:
+                raise
+            except Exception:  # noqa: BLE001 - some lamps and ropes
+                self.unread += 1
         return self._prefabs[key]
 
     def _over(self, t: _Thing, o: Obj) -> None:
@@ -240,10 +253,18 @@ class _World:
                     have[c.id] = self._thing(c)
 
     def _thing(self, o: Obj) -> _Thing:
-        t = _Thing()
-        if o.type.name.endswith(".prefab") \
-                and (like := self.prefab(o.type.name)) is not None:
-            base = self._thing(like)
+        go_on()
+        self._things += 1
+        if self._things > _MOST_THINGS:
+            raise ValueError("more than a place has")
+        t, name = _Thing(), o.type.name.lower()
+        if name.endswith(".prefab") and name not in self._within \
+                and (like := self.prefab(name)) is not None:
+            self._within.append(name)
+            try:
+                base = self._thing(like)
+            finally:
+                self._within.pop()
             t.inside, t.parts = base.inside, base.parts
         self._over(t, o)
         return t
@@ -266,6 +287,7 @@ class _World:
         data = self.files.get(path)
         if data is None:
             raise ValueError("no such place")
+        self._things = 0
         return [m for o in SF.read_lists(data)
                 if o.type.name != "SceneLevelDataReflect"
                 for m in self._models(self._thing(o), _HERE)]
@@ -386,7 +408,7 @@ def _build(files: _Files, name: str) -> Scene:
                 got.append(world.level(f"{_ROOT}{model}.palevel"))
             except LoadCancelled:
                 raise
-            except (ValueError, struct.error) as e:
+            except Exception as e:  # noqa: BLE001 - the others are shown
                 logger.info("camp: %s not read: %s", model, type(e).__name__)
                 got.append([])
         levels[what] = tuple(got)
@@ -405,7 +427,7 @@ def _build(files: _Files, name: str) -> Scene:
                 m[1][2][0], m[1][2][2], boxes) < _FAR]
         except LoadCancelled:
             raise
-        except (ValueError, struct.error) as e_:
+        except Exception as e_:  # noqa: BLE001 - the others are shown
             logger.info("camp: %s not read: %s", path.rpartition("/")[2],
                         type(e_).__name__)
 
@@ -433,7 +455,7 @@ def _build(files: _Files, name: str) -> Scene:
                         models[path] = SF.read_model(data, text)
             except LoadCancelled:
                 raise
-            except (ValueError, struct.error, RuntimeError) as e:
+            except Exception as e:  # noqa: BLE001 - the others are shown
                 logger.info("camp: a model not read: %s", type(e).__name__)
         return models[path]
 
@@ -460,13 +482,26 @@ def _build(files: _Files, name: str) -> Scene:
 
     placed = {what: tuple(put(x, True) for x in of)
               for what, of in levels.items()}
+    if not any(any(x) for x in placed.values()):
+        raise ValueError("no models")       # the flat plan may have them
     beside = put(rest, False)
     pictures: dict[str, Picture] = {}
+    bad: set[str] = set()
 
     def picture(path: str, most: int) -> None:
-        if path and path not in pictures \
-                and (data := files.get(path)) is not None \
-                and (pic := read_picture(data, most)) is not None:
+        if not path or path in pictures or path in bad:
+            return
+        try:
+            data = files.get(path)
+            pic = None if data is None else read_picture(data, most)
+        except LoadCancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - it is shown without
+            logger.info("camp: a picture not read: %s", type(e).__name__)
+            pic = None
+        if pic is None:
+            bad.add(path)
+        else:
             pictures[path] = pic
     for path in (GRASS, SOIL):
         picture(path, 512)

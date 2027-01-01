@@ -542,6 +542,7 @@ class PlanView(_Part):
         doc = self._doc
         task = Task(lambda task: (camp, doc.open_scene(
             camp, task.cancelled)), self)
+        task.camp = camp
         self._scenes.append(task)
         task.finished.connect(self._scene_read)
         task.start()
@@ -551,7 +552,12 @@ class PlanView(_Part):
         for task in done:
             self._scenes.remove(task)
             task.deleteLater()
-            if self._closed or self.solid is None or task.cancelled():
+            if self._closed or self.solid is None:
+                continue
+            if task.cancelled():
+                if task.camp == self._scene and not self._scenes:
+                    self._scene = ""        # the app stays open after all
+                    self.refresh()
                 continue
             camp, scene = task.result or (self._scene, None)
             if camp != self._scene:
@@ -624,6 +630,11 @@ class PlanView(_Part):
         if self.edits is None or self._pages.currentIndex() != 1:
             return
         camp = self.camp
+        if self.solid is None and camp not in self._doc.plans:
+            # it was read for the other view, which is gone by now
+            self.edits = None
+            super().show_mounts(self._doc, self.catalog)
+            return
         self.camps[camp].setChecked(True)
         spots = CP.SPOTS[camp]
         if self._card not in spots:

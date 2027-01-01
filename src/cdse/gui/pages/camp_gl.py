@@ -109,6 +109,8 @@ uniform float cut, bump, solid, fog;
 uniform int kind;
 // how a building is shown: what it is mixed with, and how much is there
 uniform vec4 wash; uniform float there;
+// whether the card mixes what is half there by itself
+uniform int soft;
 // the plots: west, north, east and south side, and their colours
 uniform vec4 plots[8], inks[8]; uniform int many;
 const vec3 W = vec3(.3, .59, .11);
@@ -178,7 +180,8 @@ void main() {
     float d = length(eye - wp) / length(eye - middle);
     float k = smoothstep(.60, .76, d);
     seen = k + (noise() - .5) * .25 * step(.001, k) * step(k, .999);
-    if (seen < .02) discard;
+    if (seen < .02 || soft == 0 && k <= noise()) discard;
+    seen = there < 1. ? k * there : seen;
     c.rgb = max(mix(vec3(dot(c.rgb, W)), c.rgb, 1.2), vec3(0)) * .72;
   }
   if (bump > 0.) {
@@ -325,6 +328,7 @@ class Painter3D:
         self._land_pictures: dict[str, QOpenGLTexture] = {}
         self._sun = QMatrix4x4()
         self._light = QVector3D(.45, .75, .5).normalized()
+        self._weak = False
         #: what the shadows were drawn for
         self._shaded: object = None
 
@@ -537,13 +541,15 @@ class Painter3D:
         self._set(p, "cut", .02 if over else .4 if part.holes else 0.)
         self._set(p, "kind", kind)
         # leaves go softly where they are faded out
-        (self.gl.glEnable if kind == 6 else self.gl.glDisable)(_COVER)
+        (self.gl.glEnable if kind == 6 and not self._weak
+         else self.gl.glDisable)(_COVER)
         self.gl.glDrawElementsInstanced(4, part.count, 0x1405,
                                         VoidPtr(4 * part.first), many)
 
     def _draw_group(self, g: _Group, look: Look, shadow: bool, over: bool
                     ) -> None:
         gl, p = self.gl, self._things
+        self._weak = look.there < 1
         self._set(p, "there", look.there)
         self._set(p, "wash", QVector4D(*look.wash))
         for name, rows, many in g.rows:
@@ -664,9 +670,15 @@ class Painter3D:
             self._common(self._ground, vp, eye, middle, fog)
             self._draw_land(False, plots)
             self._common(self._things, vp, eye, middle, fog)
+            self._set(self._things, "soft", int(smooth))
             self._draw(looks, False)
             self._draw_weakly(looks)
             gl.glDisable(_COVER)
+            # Qt would take what is left in it for see-through
+            gl.glColorMask(0, 0, 0, 1)
+            gl.glClearColor(0, 0, 0, 1)
+            gl.glClear(0x4000)
+            gl.glColorMask(1, 1, 1, 1)
             self._target.release()
             return self._target.toImage().convertToFormat(
                 QImage.Format.Format_RGB32)

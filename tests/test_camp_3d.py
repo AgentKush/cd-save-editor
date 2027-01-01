@@ -380,3 +380,78 @@ def test_closing_while_it_is_read(solid, monkeypatch):
     s.show_camp(CITY)
     assert s.loading is not None and s.stop(5000)
     assert camp_view.PLAN
+
+
+def test_a_read_that_was_stopped_is_done_again(solid):
+    """Closing was asked for, but the app stays open."""
+    _p, s, read, wait = solid
+    s.show_camp(CITY)
+    s.loading.cancel()
+    wait()
+    assert s.solid.ready and s.solid.scene.name == CITY
+    assert read[-1] == CITY
+
+
+def test_the_card_gives_up_while_another_save_is_read(solid, _qapp):  # noqa: F811
+    p, s, _read, _wait = solid
+    p._doc.plans = {}
+    s._flat()
+    while s.loading is not None:
+        _qapp.processEvents()
+    p._doc.plans = {}                       # as when that read was the last
+    s.refresh()
+    while s.loading is not None:
+        _qapp.processEvents()
+    _qapp.processEvents()
+    assert set(s.canvas.marks) == set(CP.SPOTS[HILL])
+
+
+# -- files that are not as they should be ------------------------------------------
+
+
+class Files:
+    """A game with only these."""
+
+    def __init__(self, **of):
+        self.of = of
+
+    def get(self, path):
+        data = self.of.get(path.rpartition("/")[2].partition(".")[0])
+        if isinstance(data, Exception):
+            raise data
+        return data
+
+
+def thing(name, *inside):
+    kind = type("T", (), {"name": name, "fields": (),
+                          "index": {"_childSceneObjects": 0}})
+    return CS.Obj(kind, [SF.ObjList(list(inside))], b"1")
+
+
+def test_a_prefab_in_itself_ends(monkeypatch):
+    world = CS._World(Files(a=b"", b=b""))
+    a, b = (f"object/{n}.prefab" for n in "ab")
+    world._prefabs = {a: thing("x", thing(b)), b: thing("x", thing(a))}
+    assert world._thing(thing(a)).inside
+    monkeypatch.setattr(CS, "_MOST_THINGS", 2)
+    with pytest.raises(ValueError):
+        world._thing(thing(a))
+
+
+def test_a_prefab_that_cannot_be_read_is_left_out():
+    class Odd(Exception):
+        pass
+    world = CS._World(Files(a=Odd(), b=b"nothing"))
+    assert world.prefab("object/a.prefab") is None
+    assert world.prefab("object/b.prefab") is None and world.unread == 2
+    with pytest.raises(LoadCancelled):
+        CS._World(Files(a=LoadCancelled())).prefab("object/a.prefab")
+
+
+def test_a_backup_without_its_archive_is_passed_over(tmp_path, monkeypatch):
+    from types import SimpleNamespace as N
+    (tmp_path / "here.paz").write_bytes(b"x")
+    monkeypatch.setattr(CS, "_pamt_entries", lambda root, _g: [
+        N(path=CS._ROOT + "A.palevel", paz_file=str(tmp_path / root))])
+    files = CS._Files(N(_roots=("gone.paz", "here.paz")))
+    assert files._at[CS._ROOT + "a.palevel"].paz_file.endswith("here.paz")
