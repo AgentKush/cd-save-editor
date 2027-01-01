@@ -586,3 +586,65 @@ def test_drawings_of_other_sizes_are_let_go(qapp, monkeypatch) -> None:
         paint._keep(("one", n), 256, 256, 1.0, lambda _p: None)
     held = sum(map(paint._bytes, paint._kept.values()))
     assert held <= (1 << 20) + 2 * 256 * 256 * 4
+
+
+_MESSAGES = _START + """
+from PySide6.QtTest import QTest
+from cdse import update
+from cdse.gui import updates as U
+from cdse.gui.pages.save_editor_page import SaveEditorPage
+from cdse.gui.window import Window
+win.close()
+SaveEditorPage.refresh = lambda _s: None
+win = Window(None)
+win.show()
+pages, of = win.stackedWidget, win.updates
+def top():
+    QTest.qWait(350)                         # they slide in
+    return pages.mapTo(win, pages.rect().topLeft()).y()
+for code in ("en", "ar"):
+    win._new_language(code)
+    win.resize(1240, 820)
+    was = top()
+    of._update = update.Update("9.9.9", "", 1, "")
+    of._set(U.OUT)
+    other = U.InfoBar.success("", "Another", duration=-1, parent=win,
+                              position=U.InfoBarPosition.TOP)
+    for width in (1240, 1000):
+        win.resize(width, 720)
+        below = top()
+        one, two = of._bar.geometry(), other.geometry()
+        assert win.titleBar.height() <= one.top(), (code, one)
+        assert one.bottom() < two.top() and two.bottom() < below, (code, two)
+        nav = win.navigationInterface.geometry()
+        for at in (one, two):
+            assert win.rect().contains(at) and not nav.intersects(at), code
+    win.resize(1700, 720)                    # the sidebar pushes the page
+    side = win.navigationInterface
+    for opens in (True, False):
+        side.panel.toggle()
+        QTest.qWait(500)
+        below = top()
+        assert (side.width() > 100) == opens, (code, side.width())
+        one, two = of._bar.geometry(), other.geometry()
+        for at in (one, two):
+            assert win.rect().contains(at), (code, at)
+            assert not side.geometry().intersects(at), (code, at)
+            middle = pages.mapTo(win, pages.rect().center()).x()
+            assert abs(at.center().x() - middle) < 3, (code, opens, at)
+        assert one.bottom() < two.top() and two.bottom() < below, code
+    of._set(U.IDLE)                          # the other one goes up
+    less = top()
+    assert was < less < below and other.y() < two.top()
+    other.close()
+    assert top() == was
+print("fine")
+"""
+
+
+def test_a_message_covers_nothing(tmp_path):
+    """It has a line of its own, and the page is below it meanwhile."""
+    from cdse.platform import IS_MACOS
+    if IS_MACOS:
+        pytest.skip("the library asks macOS for the real window")
+    _alone(tmp_path, _MESSAGES)

@@ -1,4 +1,4 @@
-"""Looks for a new version of the app, says so over the page, and installs it
+"""Looks for a new version of the app, says so above the page, and installs it
 when the player wants that. ``cdse.update`` does the work, here on a thread
 of its own."""
 from __future__ import annotations
@@ -104,7 +104,7 @@ class Updates(QObject):
             self._show()
 
     def _show(self) -> None:
-        """A bar over the page: what there is, and what can be done."""
+        """A bar above the page: what there is, and what can be done."""
         if self._bar is not None:
             self._bar.close()
             self._bar = None
@@ -140,7 +140,9 @@ class Updates(QObject):
         # the icon, the cross, the buttons, and what is between them
         others = 120 + sum(b.sizeHint().width() + 16
                            for b in bar.findChildren(PushButton))
-        room = self._window.width() - 60 - others
+        side = getattr(self._window, "navigationInterface", None)
+        room = self._window.width() - 60 - others - (
+            side.width() if side is not None else 0)
         if wide > room:
             wide = max(room, 120)
             words.setWordWrap(True)
@@ -276,12 +278,6 @@ class Updates(QObject):
                     update.start("--again")  # the one from before
                 except OSError:
                     logger.exception("update: not started again")
-
-    def tell_done(self) -> None:
-        """After an update, once."""
-        InfoBar.success("", tr("update.done", version=update.__version__),
-                        duration=6000, position=InfoBarPosition.TOP,
-                        parent=self._window)
 
     def open_page(self) -> None:
         QDesktopServices.openUrl(QUrl(

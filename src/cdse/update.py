@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 REPO = "AgentKush/cd-save-editor"
 PAGE = f"https://github.com/{REPO}/releases/latest"
+#: every version, with what each has changed
+ALL = f"https://github.com/{REPO}/releases"
 _API = f"https://api.github.com/repos/{REPO}/releases/latest"
 #: how the file for each system ends, see the releases
 _ENDS = "-Windows.exe" if IS_WINDOWS else "-Mac.dmg" if IS_MACOS \

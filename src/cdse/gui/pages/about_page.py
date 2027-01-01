@@ -19,6 +19,7 @@ from qfluentwidgets import (
 
 from cdse import APP_NAME, __version__
 from cdse.engine.save_editor import backups_folder
+from cdse.gui import news
 from cdse.gui.look import art
 from cdse.gui.page_texts import PageTexts
 from cdse.i18n import tr
@@ -53,6 +54,10 @@ class AboutPage(SmoothScrollArea):
         self._text.do(lambda: version.setText(
             tr("about.version", version=__version__)))
         words.addWidget(version)
+        self.news = PushButton(card)
+        self._text(self.news.setText, "update.news")
+        self.news.clicked.connect(lambda: news.show(self.window()))
+        card.layout().addWidget(self.news)
         self._line(words, "about.what")
         self._line(words, "about.not_official")
 

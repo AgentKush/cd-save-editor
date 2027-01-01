@@ -47,9 +47,8 @@ from cdse.i18n import tr
 logger = logging.getLogger(__name__)
 _ON = False
 _AA = QPainter.RenderHint.Antialiasing
-#: how high the main window's title and the line with the buttons are, less
-#: the room a message keeps to the edge of the window
-_TOP = 100
+#: how high the main window's title is, and what is between two messages
+_TITLE, _GAP = 48, 8
 #: so many seconds at a time go into pages that nobody sees
 _SLICE = .02
 #: a style sheet as Qt has it -> the number of the colours it was made with
@@ -827,18 +826,52 @@ def _messages() -> None:
                       look.c()[_TONES.get(kind, "info")], 1.9)
     I.InfoIconWidget.paintEvent = sign
 
-    for cls in (I.TopInfoBarManager, I.TopRightInfoBarManager):
-        def below(self, bar, size=None, was=cls._pos) -> QPoint:
-            """In the main window under the line with the buttons, which a
-            message lay on for seconds."""
-            at = was(self, bar, size)
-            if hasattr(bar.parent(), "navigationInterface"):
-                at.setY(at.y() + _TOP)
-                if bar.isRightToLeft() and at.x() > bar.parent().width() / 2 \
-                        - bar.width() / 2:   # the pages' names are there
-                    at.setX(self.margin)
-            return at
-        cls._pos = below
+    def room(self, win) -> None:
+        """The main window's page goes down for its messages: over it, they
+        would cover what it says."""
+        if hasattr(win, "navigationInterface"):
+            high = sum(b.height() + _GAP for b in self.infoBars.get(win, ()))
+            win.widgetLayout.setContentsMargins(
+                0, _TITLE + (high and high + _GAP), 0, 0)
+
+    def below(self, bar, size=None, was=I.TopInfoBarManager._pos) -> QPoint:
+        win = bar.parent()
+        if not hasattr(win, "navigationInterface"):
+            return was(self, bar, size)
+        room(self, win)
+        bars = self.infoBars[win]
+        side = win.navigationInterface.width()
+        return QPoint(
+            (0 if win.isRightToLeft() else side)
+            + (win.width() - side - bar.width()) // 2,
+            _TITLE + _GAP + sum(b.height() + _GAP
+                                for b in bars[:bars.index(bar)]))
+    I.TopInfoBarManager._pos = below
+
+    class Beside(QObject):
+        """The sidebar opens and closes: its messages make way for it."""
+
+        def eventFilter(self, side, e) -> bool:
+            if e.type() == QEvent.Type.Resize:
+                to = I.InfoBarManager.make(I.InfoBarPosition.TOP)
+                for bar in to.infoBars.get(side.window(), ()):
+                    bar._adjustText()
+                    bar.move(to._pos(bar))
+            return False
+
+    def add(self, bar, was=I.InfoBarManager.add) -> None:
+        side = getattr(bar.parent(), "navigationInterface", None)
+        if side is not None and not side.property("lookBeside"):
+            side.setProperty("lookBeside", True)
+            side.installEventFilter(Beside(side))
+        was(self, bar)
+    I.TopInfoBarManager.add = add
+
+    def remove(self, bar, was=I.InfoBarManager.remove) -> None:
+        win = bar.parent()
+        was(self, bar)
+        room(self, win)
+    I.TopInfoBarManager.remove = remove
 
     def state(self, _e) -> None:
         QWidget.paintEvent(self, _e)

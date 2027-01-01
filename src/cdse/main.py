@@ -135,7 +135,7 @@ def main() -> int:
     look.use_game(game)
 
     from cdse import update
-    from cdse.gui import updates
+    from cdse.gui import news, updates
     from cdse.gui.look import views
     from cdse.gui.window import Window
     views.fit()                              # its pages are loaded only now
@@ -151,10 +151,11 @@ def main() -> int:
         # a slow computer needs its time to get an update
         slow = update.trial() and "--updated" not in sys.argv
         QTimer.singleShot(60_000 if slow else 6000, window.close)
-    if "--updated" in sys.argv:
-        window.updates.tell_done()
-    elif updates.at_start() and ("--check" not in sys.argv
-                                 or "--online" in sys.argv or update.trial()):
+    if "--check" not in sys.argv and news.is_new("--updated" in sys.argv):
+        news.show(window, "--updated" in sys.argv)
+    if "--updated" not in sys.argv and updates.at_start() and (
+            "--check" not in sys.argv or "--online" in sys.argv
+            or update.trial()):
         window.updates.look(asked=False)
 
     def there() -> None:

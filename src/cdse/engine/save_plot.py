@@ -23,8 +23,9 @@ by half: the nine things that everybody starts with stand in the saves of
 players who moved in the game where :func:`_turned` puts them, to 2 mm and
 with the same direction. Things that hang on others go along.
 
-NOT TRIED in the running game yet: what is shown says so. The saves of players
-who moved have no such record for the city, but the tables ask for it.
+Tried in the running game on 2027-01-01: after this the camp can be built. The
+saves of players who moved have no such record for the city, but the tables
+ask for it.
 """
 from __future__ import annotations
 

@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QLabel
 
 from cdse import APP_NAME, __version__, i18n, settings
@@ -270,3 +271,45 @@ def test_the_systems_theme_on_linux(qapp, monkeypatch, scheme, want):
                         SimpleNamespace(styleHints=lambda: hints))
     assert theme.of("auto").name == want
     assert theme.of("light").name == "LIGHT"
+
+
+# ── what is new ────────────────────────────────────────────────────────
+
+
+def test_what_is_new_is_shown_once():
+    from cdse.gui import news
+    assert not news.is_new(False)            # somebody who has just got it
+    assert not news.is_new(False)
+    settings.put("seen", "0.0.1")            # the file replaced by hand
+    assert news.is_new(False) and not news.is_new(False)
+    assert news.is_new(True)                 # the app has updated itself
+
+
+def test_it_is_shown_to_those_before_it_was_kept():
+    from cdse.gui import news
+    settings.put("window", "AAAA")
+    assert news.is_new(False) and not news.is_new(False)
+
+
+def test_what_is_new_is_of_this_version(window, qapp, monkeypatch):
+    from cdse import update
+    from cdse.gui import news
+    assert news.OF == __version__ and news.NEWS
+    opened = []
+    monkeypatch.setattr(news.QDesktopServices, "openUrl",
+                        lambda url: opened.append(url.toString()))
+    window.show()
+    window.about.news.click()
+    box = window.findChild(news.NewsDialog)
+    said = [w.text() for w in box.findChildren(QLabel)]
+    assert all(i18n.tr(key) in said for key in news.NEWS)
+    assert f"Version {__version__}" in said
+    box.all.click()
+    assert opened == [update.ALL]
+    ended = QSignalSpy(box.finished)
+    box.yesButton.click()                    # it fades out first
+    assert ended.count() or ended.wait(10_000)
+    box = news.show(window, True)
+    assert f"Updated to version {__version__}." in [
+        w.text() for w in box.findChildren(QLabel)]
+    box.close()
