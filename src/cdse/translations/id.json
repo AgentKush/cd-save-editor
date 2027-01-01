@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Kampmu harus level {n} dulu.",
   "save.plan.why_quests": "Game belum menawarkan ini. Lanjutkan dulu misi kampmu.",
   "save.plan.help": "Klik sesuatu di kamp. Zoom dengan roda mouse, seret untuk bergeser.",
+  "save.plan.help_3d": "Klik sesuatu di kamp. Seret untuk bergeser, seret dengan tombol kanan untuk memutar (atau tekan Q dan E), zoom dengan roda mouse.",
   "save.plan.change": "{name}: dibangun di kamp",
   "save.save.change_dyes": "{item}: warna baru",
   "save.save.change_dyes_off": "{item}: pewarnanya dilepas",

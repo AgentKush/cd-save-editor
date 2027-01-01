@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Your camp has to be level {n} first.",
   "save.plan.why_quests": "The game doesn't offer this yet. Go on with the quests of your camp first.",
   "save.plan.help": "Click something in the camp. Zoom with the mouse wheel, drag to move.",
+  "save.plan.help_3d": "Click something in the camp. Drag to move, drag with the right mouse button to turn (or press Q and E), zoom with the mouse wheel.",
   "save.plan.change": "{name}: built at the camp",
   "save.save.change_dyes": "{item}: new colours",
   "save.save.change_dyes_off": "{item}: the dye comes off",

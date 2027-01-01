@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "まずキャンプがレベル {n} になっている必要があります。",
   "save.plan.why_quests": "ゲームではまだ建てられません。先にキャンプのクエストを進めてください。",
   "save.plan.help": "キャンプ内のものをクリックします。マウスホイールで拡大、ドラッグで移動します。",
+  "save.plan.help_3d": "キャンプ内のものをクリックします。ドラッグで移動、右ボタンのドラッグで回転（またはQとE）、マウスホイールで拡大します。",
   "save.plan.change": "{name}：キャンプに建設",
   "save.save.change_dyes": "{item}：新しい色",
   "save.save.change_dyes_off": "{item}：染色を落とす",

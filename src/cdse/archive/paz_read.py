@@ -263,7 +263,7 @@ def decompress_entry(raw: bytes, entry: PazEntry) -> bytes:
                             entry._encrypted_override = True
                     except Exception:
                         # All decompression failed, DX10 multi-mip raw passthrough
-                        logger.info("DDS %s: returning raw (DX10 multi-mip)", entry.path)
+                        logger.debug("DDS %s: returning raw (DX10 multi-mip)", entry.path)
                         return raw
             else:
                 try:
@@ -275,7 +275,7 @@ def decompress_entry(raw: bytes, entry: PazEntry) -> bytes:
                         entry._encrypted_override = True
                 except Exception:
                     # All decompression failed, DX10 multi-mip raw passthrough
-                    logger.info("DDS %s: returning raw (DX10 multi-mip)", entry.path)
+                    logger.debug("DDS %s: returning raw (DX10 multi-mip)", entry.path)
                     return raw
         return header + body
 

@@ -79,7 +79,7 @@ a = Analysis(
         "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia",
         "PySide6.QtMultimediaWidgets", "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets", "PySide6.QtPdf", "PySide6.QtTest",
-        "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtNetwork",
+        "PySide6.QtOpenGLWidgets", "PySide6.QtNetwork",
         "PySide6.Qt3DCore", "PySide6.QtCharts", "PySide6.QtDBus",
         "numpy", "scipy", "colorthief", "tkinter", "setuptools",
         "pkg_resources", "pytest"],
@@ -89,7 +89,7 @@ a = Analysis(
 UNUSED = {
     "opengl32sw.dll", "qt6pdf.dll", "qt6quick.dll", "qt6qml.dll",
     "qt6qmlmodels.dll", "qt6qmlmeta.dll", "qt6qmlworkerscript.dll",
-    "qt6virtualkeyboard.dll", "qt6opengl.dll", "qt6network.dll",
+    "qt6virtualkeyboard.dll", "qt6network.dll",
     "qdirect2d.dll", "qtvirtualkeyboardplugin.dll", "qpdf.dll", "qtiff.dll",
     "qwebp.dll", "qicns.dll", "qtga.dll", "qwbmp.dll"}
 CODECS = ("_avif", "_webp", "_imagingcms")

@@ -30,12 +30,13 @@ from cdse.engine import save_place as L
 from cdse.engine import save_plot as PL
 from cdse.engine.game_data import Catalog
 from cdse.engine.save_editor import OpenSave
+from cdse.gui.pages.camp_3d import Camp3D
 from cdse.gui.pages.camp_canvas import CAN, NEW, NOT, THERE, CampCanvas, Mark
 from cdse.gui.pages.mounts_view import MountsView, _Portrait
 from cdse.gui.pages.people_canvas import Face
 from cdse.gui.pages.people_view import _QSS, _Row
 from cdse.gui.pages.quest_dialogs import UNTRIED
-from cdse.gui.pages.skill_tree_view import game_font, put_in_tab_order
+from cdse.gui.pages.skill_tree_view import _end, game_font, put_in_tab_order
 from cdse.gui.pages.widgets import Pictures, Task
 from cdse.i18n import tr, trn
 
@@ -424,14 +425,25 @@ class PlanView(_Part):
     def __init__(self, pictures: Pictures):
         self.canvas = CampCanvas()
         self.canvas.setAccessibleName(tr("save.plan.help"))
+        #: the same as it is in the game, where the computer can show it
+        self.solid: Camp3D | None = None
+        self._tried = False
+        self._scene = ""                    # the camp it shows or reads
+        self._scenes: list[Task] = []
         #: which camp is shown, "" for the one where the camp is
         self._at = ""
         super().__init__(pictures)
         self.canvas.chosen.connect(self._choose)
+        self.destroyed.connect(lambda *_a, t=self._scenes: _end(t, 60000))
 
     @property
     def _chooser(self) -> QWidget:
-        return self.canvas
+        return self.view
+
+    @property
+    def view(self) -> CampCanvas | Camp3D:
+        """The one that is shown."""
+        return self.solid or self.canvas
 
     def _build(self) -> None:
         super()._build()
@@ -465,9 +477,9 @@ class PlanView(_Part):
         self._panel.setFixedWidth(max(250, min(380, self.width() * 3 // 10)))
         super().resizeEvent(event)
 
-    @staticmethod
-    def _read(doc: OpenSave, cancelled: Callable[[], bool]) -> object | None:
-        doc.open_plan(cancelled)
+    def _read(self, doc: OpenSave, cancelled: Callable[[], bool]
+              ) -> object | None:
+        doc.open_plan(cancelled, self.solid is None)
         return doc
 
     def forget(self) -> None:
@@ -477,6 +489,85 @@ class PlanView(_Part):
     def _use_art(self, art, catalog) -> None:
         super()._use_art(art, catalog)
         self.canvas.family = self.family
+        if self.solid is not None:
+            self.solid.family = self.family
+
+    # -- as it is in the game -------------------------------------------
+
+    def show_mounts(self, doc: OpenSave | None, catalog: Catalog | None
+                    ) -> None:
+        if doc is not None and catalog is not None and not self._tried:
+            self._tried = True
+            self._use_solid(Camp3D.make())
+        if catalog is not self.catalog:
+            self._scene = ""                # another game
+        super().show_mounts(doc, catalog)
+
+    def _use_solid(self, solid: Camp3D | None) -> None:
+        if solid is None:
+            return
+        self.solid = solid
+        solid.family = self.family
+        solid.setAccessibleName(tr("save.plan.help_3d"))
+        self._help.setText(tr("save.plan.help_3d"))
+        solid.chosen.connect(self._choose)
+        solid.failed.connect(self._flat)
+        row = self._pages.widget(1).layout()
+        row.insertWidget(0, solid, 1)
+        self.setTabOrder(self.canvas, solid)
+        self.canvas.hide()
+
+    def _flat(self) -> None:
+        """Go on with the flat plan."""
+        if self.solid is None or self._closed:
+            return
+        for t in self._scenes:
+            t.cancel()
+        solid, self.solid = self.solid, None
+        solid.hide()
+        solid.deleteLater()
+        self._help.setText(tr("save.plan.help"))
+        self.canvas.show()
+        self.edits = None
+        super().show_mounts(self._doc, self.catalog)
+
+    def _want(self, camp: str) -> None:
+        """Have that camp shown."""
+        if self._scene == camp or self._closed:
+            return
+        self._scene = camp
+        self.solid.wait(tr("save.plan.reading"))
+        for t in self._scenes:
+            t.cancel()
+        doc = self._doc
+        task = Task(lambda task: (camp, doc.open_scene(
+            camp, task.cancelled)), self)
+        self._scenes.append(task)
+        task.finished.connect(self._scene_read)
+        task.start()
+
+    def _scene_read(self) -> None:
+        done = [t for t in self._scenes if t.isFinished()]
+        for task in done:
+            self._scenes.remove(task)
+            task.deleteLater()
+            if self._closed or self.solid is None or task.cancelled():
+                continue
+            camp, scene = task.result or (self._scene, None)
+            if camp != self._scene:
+                continue
+            if scene is None:
+                self._flat()
+            else:
+                self.solid.show_scene(scene)
+
+    @property
+    def loading(self) -> Task | None:
+        return next(iter((*self._tasks, *self._scenes)), None)
+
+    def stop(self, timeout_ms: int = 60000) -> bool:
+        ok = super().stop(timeout_ms)
+        return _end(self._scenes, timeout_ms) and ok
 
     # -- what is there --------------------------------------------------
 
@@ -545,8 +636,11 @@ class PlanView(_Part):
                     and (n := self._level()) < len(BD.LEVELS):
                 shown = tuple(range(1, n + 1))
             marks[name] = Mark(tr(CP.NAMES[name]), how, shown)
-        self.canvas.show_plan(self._doc.plans[camp])
-        self.canvas.show_marks(marks, self._card)
+        if self.solid is None:
+            self.canvas.show_plan(self._doc.plans[camp])
+        else:
+            self._want(camp)
+        self.view.show_marks(marks, self._card)
         self.top_all.setEnabled(bool(self._open()))
         self._show_panel()
 
@@ -617,7 +711,7 @@ class PlanView(_Part):
             for name in names:
                 self._doc.set_building(name)
         if self._do(build):
-            self.canvas.setFocus()          # the button is off now
+            self.view.setFocus()            # the button is off now
 
 
 COMRADES, HOUSES, PLAN = "comrades", "houses", "plan"

@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "먼저 캠프가 레벨 {n}이어야 합니다.",
   "save.plan.why_quests": "게임에서 아직 제공하지 않습니다. 먼저 캠프 퀘스트를 진행하세요.",
   "save.plan.help": "캠프에서 아무거나 클릭하세요. 마우스 휠로 확대하고 끌어서 이동합니다.",
+  "save.plan.help_3d": "캠프에서 아무거나 클릭하세요. 끌어서 이동하고, 오른쪽 버튼으로 끌어서 돌리고(또는 Q와 E), 마우스 휠로 확대합니다.",
   "save.plan.change": "{name}: 캠프에 건설",
   "save.save.change_dyes": "{item}: 새 색상",
   "save.save.change_dyes_off": "{item}: 염색 제거",

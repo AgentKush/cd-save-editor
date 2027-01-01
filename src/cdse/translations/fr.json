@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Votre camp doit d'abord être au niveau {n}.",
   "save.plan.why_quests": "Le jeu ne le propose pas encore. Continuez d'abord les quêtes de votre camp.",
   "save.plan.help": "Cliquez sur un élément du camp. Zoomez avec la molette, faites glisser pour vous déplacer.",
+  "save.plan.help_3d": "Cliquez sur un élément du camp. Faites glisser pour vous déplacer, avec le bouton droit pour tourner (ou appuyez sur Q et E), zoomez avec la molette.",
   "save.plan.change": "{name} : construction au camp",
   "save.save.change_dyes": "{item} : nouvelles couleurs",
   "save.save.change_dyes_off": "{item} : la teinture est retirée",

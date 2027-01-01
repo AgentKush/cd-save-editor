@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "您的营地必须先达到 {n} 级。",
   "save.plan.why_quests": "游戏还没有提供它。请先继续营地的任务。",
   "save.plan.help": "点击营地里的任意物体。用鼠标滚轮缩放，拖动可移动。",
+  "save.plan.help_3d": "点击营地里的任意物体。拖动可移动，按住右键拖动可旋转（或按 Q 和 E），用鼠标滚轮缩放。",
   "save.plan.change": "{name}：在营地建造",
   "save.save.change_dyes": "{item}：新颜色",
   "save.save.change_dyes_off": "{item}：去除染色",

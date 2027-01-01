@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Önce kampının {n}. seviye olması gerekir.",
   "save.plan.why_quests": "Oyun bunu henüz sunmuyor. Önce kampının görevlerine devam et.",
   "save.plan.help": "Kampta bir şeye tıkla. Fare tekerleğiyle yakınlaştır, sürükleyerek kaydır.",
+  "save.plan.help_3d": "Kampta bir şeye tıkla. Sürükleyerek kaydır, sağ tuşla sürükleyerek döndür (veya Q ve E tuşlarına bas), fare tekerleğiyle yakınlaştır.",
   "save.plan.change": "{name}: kampta yapılır",
   "save.save.change_dyes": "{item}: yeni renkler",
   "save.save.change_dyes_off": "{item}: boyası çıkarılacak",

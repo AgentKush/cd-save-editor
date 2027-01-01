@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Twój obóz musi najpierw mieć poziom {n}.",
   "save.plan.why_quests": "Gra jeszcze tego nie oferuje. Najpierw kontynuuj zadania obozu.",
   "save.plan.help": "Kliknij coś w obozie. Kółko myszy przybliża, przeciąganie przesuwa.",
+  "save.plan.help_3d": "Kliknij coś w obozie. Przeciąganie przesuwa, przeciąganie prawym przyciskiem obraca (albo klawisze Q i E), kółko myszy przybliża.",
   "save.plan.change": "{name}: budowa w obozie",
   "save.save.change_dyes": "{item}: nowe kolory",
   "save.save.change_dyes_off": "{item}: barwnik zostanie usunięty",

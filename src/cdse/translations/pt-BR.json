@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Seu acampamento precisa estar primeiro no nível {n}.",
   "save.plan.why_quests": "O jogo ainda não oferece isto. Continue primeiro as missões do acampamento.",
   "save.plan.help": "Clique em algo no acampamento. Zoom com a roda do mouse, arraste para mover.",
+  "save.plan.help_3d": "Clique em algo no acampamento. Arraste para mover, arraste com o botão direito para girar (ou aperte Q e E), zoom com a roda do mouse.",
   "save.plan.change": "{name}: construção no acampamento",
   "save.save.change_dyes": "{item}: novas cores",
   "save.save.change_dyes_off": "{item}: a tintura é removida",

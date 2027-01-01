@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Il tuo campo deve prima essere al livello {n}.",
   "save.plan.why_quests": "Il gioco non lo offre ancora. Prima vai avanti con le missioni del campo.",
   "save.plan.help": "Clicca qualcosa nel campo. Zoom con la rotella, trascina per spostarti.",
+  "save.plan.help_3d": "Clicca qualcosa nel campo. Trascina per spostarti, trascina con il tasto destro per ruotare (o premi Q ed E), zoom con la rotella.",
   "save.plan.change": "{name}: costruzione al campo",
   "save.save.change_dyes": "{item}: nuovi colori",
   "save.save.change_dyes_off": "{item}: la tintura viene tolta",

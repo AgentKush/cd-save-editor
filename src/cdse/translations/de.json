@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Dein Camp muss erst Stufe {n} haben.",
   "save.plan.why_quests": "Das Spiel bietet das noch nicht an. Mach erst mit den Quests deines Camps weiter.",
   "save.plan.help": "Klick etwas im Camp an. Zoome mit dem Mausrad, ziehe zum Verschieben.",
+  "save.plan.help_3d": "Klick etwas im Camp an. Ziehe zum Verschieben, ziehe mit der rechten Maustaste zum Drehen (oder drücke Q und E), zoome mit dem Mausrad.",
   "save.plan.change": "{name}: im Camp gebaut",
   "save.save.change_dyes": "{item}: neue Farben",
   "save.save.change_dyes_off": "{item}: Färbung wird entfernt",

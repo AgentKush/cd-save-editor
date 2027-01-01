@@ -2710,6 +2710,7 @@
   "save.plan.why_level": "Tu campamento tiene que ser primero de nivel {n}.",
   "save.plan.why_quests": "El juego todavía no lo ofrece. Sigue primero con las misiones de tu campamento.",
   "save.plan.help": "Haz clic en algo del campamento. Zoom con la rueda del ratón, arrastra para moverte.",
+  "save.plan.help_3d": "Haz clic en algo del campamento. Arrastra para moverte, arrastra con el botón derecho para girar (o pulsa Q y E), zoom con la rueda del ratón.",
   "save.plan.change": "{name}: construcción en el campamento",
   "save.save.change_dyes": "{item}: nuevos colores",
   "save.save.change_dyes_off": "{item}: se quita el tinte",

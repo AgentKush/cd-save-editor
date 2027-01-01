@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from cdse.engine import camp_plan as CP
+from cdse.engine import camp_scene as CS
 from cdse.engine import dlc_gate
 from cdse.engine import journal_tables as J
 from cdse.engine import map_tables as W
@@ -876,12 +877,20 @@ class OpenSave:
                     self.dlc_access(*HO.DLC_TABLES), journal.is_known)
         return self.comrades is not None
 
-    def open_plan(self, cancelled: Callable[[], bool] = lambda: False
-                  ) -> BD.BuildingEdits:
-        """Read the camp's buildings and draw the camps, as :meth:`open_map`
-        does the map."""
+    def open_scene(self, name: str,
+                   cancelled: Callable[[], bool] = lambda: False
+                   ) -> CS.Scene | None:
+        """A camp as it is in the game, or None when that can't be read."""
         with _one_reader(cancelled):
-            self.plans = CP.load_plans(self._catalog, cancelled)
+            return CS.load_scene(self._catalog, name, cancelled)
+
+    def open_plan(self, cancelled: Callable[[], bool] = lambda: False,
+                  drawn: bool = True) -> BD.BuildingEdits:
+        """Read the camp's buildings and draw the camps, as :meth:`open_map`
+        does the map; without the plans when they aren't ``drawn``."""
+        with _one_reader(cancelled):
+            if drawn:
+                self.plans = CP.load_plans(self._catalog, cancelled)
             if self.buildings is None:
                 self.buildings = BD.BuildingEdits(self._body, self._edits)
         return self.buildings
