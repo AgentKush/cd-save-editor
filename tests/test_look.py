@@ -638,6 +638,17 @@ for code in ("en", "ar"):
     assert was < less < below and other.y() < two.top()
     other.close()
     assert top() == was
+# Windows does this while the app starts maximized: it tells of the size from
+# before when the window has its real one
+from PySide6.QtCore import QCoreApplication, QSize
+from PySide6.QtGui import QResizeEvent
+from cdse.gui import news
+box = news.show(win, True)
+QCoreApplication.sendEvent(win, QResizeEvent(QSize(650, 507), QSize(640, 480)))
+QTest.qWait(50)
+assert box.size() == win.size() != QSize(650, 507), box.size()
+card = box.widget.geometry().center() - box.rect().center()
+assert card.manhattanLength() < 4, card
 print("fine")
 """
 

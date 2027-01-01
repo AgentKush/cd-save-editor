@@ -1004,6 +1004,16 @@ def _dialogs() -> None:
                 logger.exception("look: dialog")
         was(self, e)
     MaskDialogBase.showEvent = show
+
+    def follow(self, obj, e, was=MaskDialogBase.eventFilter) -> bool:
+        """As large as the window is. While the app starts, Windows tells of
+        an older, small size when the window already has its real one, and
+        the dialog would be in the corner."""
+        done = was(self, obj, e)
+        if e.type() == QEvent.Type.Resize and obj is self.window():
+            self.resize(obj.size())
+        return done
+    MaskDialogBase.eventFilter = follow
     _colour_fields()
 
 

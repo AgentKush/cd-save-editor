@@ -15,8 +15,8 @@ __all__ = ["NEWS", "OF", "NewsDialog", "is_new", "show"]
 
 #: the version that ``NEWS`` is about. A test holds on to it: a new version
 #: needs new texts, and the old ones go.
-OF = "0.1.11"
-NEWS = ("update.new_shown", "update.new_own_line")
+OF = "0.1.12"
+NEWS = ("update.new_middle",)
 
 
 def is_new(updated: bool) -> bool:

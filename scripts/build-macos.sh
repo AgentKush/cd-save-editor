@@ -33,5 +33,11 @@ codesign --verify "$APP"
 
 DMG="dist/$NAME $VERSION.dmg"
 rm -f "$DMG"
-hdiutil create -volname "$NAME" -srcfolder "$APP" -ov -format UDZO "$DMG"
+# macOS may still be looking at the new app, and then it is "busy"
+for try in 1 2 3 4 5; do
+    hdiutil create -volname "$NAME" -srcfolder "$APP" -ov -format UDZO "$DMG" \
+        && break
+    [ "$try" -lt 5 ] || exit 1
+    sleep 10
+done
 echo "Made $DMG"
