@@ -8,8 +8,9 @@ sockets and change the abyss gear in them, dye it, give your mounts levels and
 gear, add new ones, and delete items, also ones that a mod left behind.
 
 The Camp page is about your comrades and what they work on, your pets, farm
-animals, fish and insects, and the houses you can build with the DLC. You can
-also move the time of day on, find Memory Fragments on the map, and set your
+animals, fish and insects, and the houses you can build with the DLC. Its plan
+shows your camp in 3D, with the game's own models, to put buildings in it. You
+can also move the time of day on, find Memory Fragments on the map, and set your
 biggest catches. It is all meant to help you finish the game to 100 %.
 
 It is free, made by players, and not connected with Pearl Abyss.
